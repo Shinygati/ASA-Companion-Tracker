@@ -1,0 +1,15 @@
+{
+  "publicUrl": "https://tracker.example.com",
+  "servers": [
+    {
+      "id": "the-island",
+      "name": "The Island",
+      "mapImageFile": "",
+      "enabled": {
+        "missions": true, "veins": true, "loot": true, "artifacts": true,
+        "notes": true, "glitches": true, "resources": true, "playerLocation": true
+      }
+    },
+    { "id": "second-map", "name": "Second map" }
+  ]
+}
