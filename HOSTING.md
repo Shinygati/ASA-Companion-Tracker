@@ -8,7 +8,7 @@ Your host must:
 
 - run Node.js 18+ as a long-running app (not "serverless functions")
 - keep files between restarts, or give you a persistent disk
-- provide an `https://` address
+- provide a `https://` address
 
 ## First run, on any system
 

@@ -1,15 +1,6 @@
 # ASA Companion Tracker
 
-The website and gateway for the ASA Companion Tracker mod. Each server owner runs their own copy; one copy can serve a whole cluster.
-
-## How it works
-
-1. The mod's singleton reads `[CompanionTracker]` from each server's `GameUserSettings.ini`.
-2. `BP_CompanionWebBridge` runs on the server only. Every 20 seconds it posts online players (EOS ID, link code, location), missions, supply crates, explorer notes and glitches to `WebsiteURL/api/mod`. One player per second is checked for unlocked notes, so each player sees their own progress. ARK's audit function blocks every other address.
-3. Players press F10 (or use the multi-use wheel) to see the site address and a six digit link code. **Open companion website** opens the browser on PC and shows a QR code on console.
-4. On the website the player picks the server and enters the code. That ties the browser to their EOS ID, so they see the map and their own **You** marker.
-
-No server plugin is needed.
+The website and gateway for the ASA Companion Tracker mod. Each server owner runs their own copy; one copy can run a whole cluster.
 
 ## Set up
 
@@ -19,9 +10,9 @@ Runs on Windows, Linux, Docker and web hosts that support Node.js apps. See [HOS
 
 1. Install Node.js 18 or newer and run `start-website.cmd` (Windows) or `sh start-website.sh` (Linux). The first run creates `server-config.json` with a random secret.
 2. In that file set `publicUrl` to the address players will use and list your servers, each with a unique `id` and a `name`. `server-config.example.json` shows the options. Leave `collectorSecret` out and it is generated.
-3. Start it again. It writes a `GameUserSettings-<id>.txt` for each server, including the QR code for your address.
+3. Start it again. It writes a `GameUserSettings-<id>.txt` for each server, including the QR code for your server address.
 4. Paste that text into the matching server's `GameUserSettings.ini` while the server is stopped, then start it.
-5. For players outside your network use an `https://` address.
+5. For players outside your network use a `https://` address.
 
 Keep the quotes around `WebsiteURL`. Without them the game treats `//` as a comment and cuts the address down to `http:`.
 
@@ -33,13 +24,11 @@ The mod samples the game's own GPS calculation and the website works out the sca
 
 ## Watchtowers
 
-On maps that have them (Dragontopia), the mod lists every watchtower and checks which ones each online player has unlocked. The button is hidden on official maps without watchtowers. Anywhere else it stays on the page and is empty until the game server has sent them.
+On maps that have them (Dragontopia), the mod lists every watchtower and checks which ones each online player has unlocked.
 
 ## Creature tracker
 
 The **Creature tracker** tab lists the creatures that can spawn on the map, including any that mods add. Choosing one marks the areas where it can spawn; a dashed outline means a cave. These are spawn areas, not live creatures. The mod reads them from the game's own spawn managers, so a map or mod that spawns creatures in another way will not show them.
-
-Base game names come from `creature-names.json`. A creature that is not in that file is labelled **Mod creature** and gets its name from its class, so add new base game creatures there. The finished list is kept in `spawns-<id>.json`.
 
 ## Scanning
 
@@ -51,17 +40,17 @@ Watchtowers, terminals, spawn areas and resources are scanned when the website a
 
 ## Terminals
 
-Places to transfer between servers: City Terminals on Extinction and obelisk terminals on other maps. They are found in the same scan as watchtowers, and the button stays on the page, empty until the game server has sent them. Only the classes listed in the `Get Terminals` event of `BP_CompanionWebBridge` are included. That covers the obelisks of every official map that has them and Extinction's city terminals, but not terminals that only summon a boss.
+Places to transfer between servers: City Terminals on Extinction and obelisk terminals on other maps. They are found in the same scan as watchtowers. Only the classes listed in the `Get Terminals` event of `BP_CompanionWebBridge` are included. That covers the obelisks of every official map that has them and Extinction's city terminals, but not terminals that only summon a boss.
 
 ## Missions
 
-Missions show while they are active and can be filtered by difficulty: Gamma, Beta and Alpha. Genesis has no such filter, because its missions always start at the same place; each one is a single marker. Missions without one, such as gold islands, are under **No set difficulty**.
+Missions show while they are active and can be filtered by difficulty: Gamma, Beta and Alpha. Genesis has no such filter, because its missions always start at the same map location; each one is a single marker. Missions without one, such as gold islands, are under **No set difficulty**.
 
 ## Nests
 
 Nests come and go, so the map shows every spot where a creature can nest, and what is there right now: a nest with an egg, a nest without one, or nothing. The possible spots come from the map's own nest lists (any `CustomActorList` whose tag contains "Nest") in the same scan as watchtowers. Nests and eggs are checked every 20 seconds. Each one is named after its creature, such as Wyvern, Rock Drake, Magmasaur or Deinonychus.
 
-Dragontopia's dragon nests are missions, so there only the active ones are shown. The game moves them to new places over time.
+Dragontopia's dragon nests are missions, so only the active ones are shown. The game moves them to new places over time.
 
 Gigantoraptor nests are left out. To hide nests from players, set `"nests": false` under `enabled`.
 
@@ -109,6 +98,5 @@ Players link once for the whole cluster.
 
 ## Known limits
 
-- "Caves and covered areas" means something solid is above the note, so a note under an arch or roof also counts. "Boss arenas" are the boss holograms.
 - Only foliage resources are scanned. Resources from structures or creatures are not.
 - Missions and crates appear only while the server has them loaded.
