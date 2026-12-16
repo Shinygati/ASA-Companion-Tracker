@@ -31,12 +31,12 @@
 
 <aside id="panel" class="panel" aria-label="Filters and locations">
   <button id="handle" class="handle" type="button" aria-expanded="false" aria-controls="panel"><span></span><b id="handleText">Show locations</b></button>
-  <div id="tabs" class="tabs" role="group" aria-label="View" hidden><button type="button" data-tab="map">Map locations</button><button type="button" data-tab="creatures">Creature tracker</button></div>
+  <div id="tabs" class="tabs" role="group" aria-label="View" hidden><button type="button" data-tab="map">Map locations</button><button type="button" data-tab="creatures">Creature tracker</button><button type="button" data-tab="items">Item finder</button></div>
   <label class="search"><svg><use href="#i-search"/></svg><span id="searchLabel" class="sr">Search locations</span><input id="search" type="search" placeholder="Search locations" autocomplete="off"></label>
   <div id="layers" class="layers" role="group" aria-label="Category"></div>
   <div class="fields">
-    <label id="resourceField">Resource<select id="resource"></select></label>
     <label id="creatureField">Creatures to list<select id="creatureScope"><option value="all">All creatures</option><option value="mod">Mod creatures</option></select></label>
+    <label id="itemField">Kind of item<select id="itemType"><option value="all">All items</option><option value="weapon">Weapons and ammo</option><option value="armour">Armour</option><option value="saddle">Saddles</option><option value="structure">Structures</option><option value="other">Other</option></select></label>
     <label id="difficultyField">Mission difficulty<select id="difficulty"></select></label>
     <label id="nestField">Nests<select id="nestScope"><option value="all">All nest spots</option><option value="active">Nest there now</option><option value="egg">With an egg</option></select></label>
     <label id="towerField">Watchtowers<select id="towerScope"><option value="all">All watchtowers</option><option value="locked">Not unlocked yet</option></select></label>

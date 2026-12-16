@@ -1,9 +1,9 @@
 "use strict";
 const $=id=>document.getElementById(id);
-const LAYERS=[["all","All","map-icon"],["missions","Missions","mission-area"],["nests","Nests","dragon-nest"],["veins","Element veins","element-node"],["watchtowers","Watchtowers","watchtower"],["terminals","Terminals","city-terminal"],["loot","Supply crates","blue-beacon"],["artifacts","Artifacts","artifact-of-the-hunter"],["notes","Explorer notes","notehelena"],["glitches","Glitches","notehln-a"],["resources","Resources","metal"]];
-const LABEL={...Object.fromEntries(LAYERS),resources:"Resource",spawns:"Spawn area"};
+const LAYERS=[["all","All","map-icon"],["missions","Missions","mission-area"],["outposts","Outposts","outpost"],["nests","Nests","dragon-nest"],["veins","Element veins","element-node"],["watchtowers","Watchtowers","obelisk"],["terminals","Terminals","city-terminal"],["loot","Supply crates","blue-beacon"],["drops","Orbital supply drops","orbital-supply-drop"],["dams","Beaver dams","giant-beaver-dam"],["artifacts","Artifacts","artifact-of-the-hunter"],["notes","Explorer notes","notehelena"],["glitches","Glitches","notehln-a"],["resources","Resources","metal"]];
+const LABEL={...Object.fromEntries(LAYERS),resources:"Resource",spawns:"Spawn area",lootspots:"Crate spot"};
 const memory={get(k,d){try{const v=localStorage.getItem("asa."+k);return v===null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem("asa."+k,JSON.stringify(v))}catch{}}};
-const state={servers:[],server:"",data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null,refreshSeconds:30},resource:"",pins:[],creature:"",areas:[],layer:"all",tab:memory.get("tab","map"),creatureScope:"all",towers:"all",nests:"all",difficulty:"all",scope:"all",query:"",chosen:null,you:null,track:null,trackSupported:false,online:false,arrivedAt:0,busy:false};
+const state={servers:[],server:"",data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null,refreshSeconds:30},resource:"",heat:"",pins:[],creature:"",areas:[],item:"",itemType:"all",items:[],itemTotal:0,places:[],itemOther:[],layer:"all",tab:memory.get("tab","map"),creatureScope:"all",towers:"all",nests:"all",difficulty:"all",scope:"all",query:"",chosen:null,you:null,track:null,trackSupported:false,online:false,arrivedAt:0,busy:false};
 
 /* ---------- small helpers ---------- */
 function el(tag,props={},...kids){const e=document.createElement(tag);for(const [k,v] of Object.entries(props)){if(k==="class")e.className=v;else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...kids.filter(k=>k!==null&&k!==undefined));return e}
@@ -15,16 +15,23 @@ let toastTimer;function toast(text){$("toast").textContent=text;$("toast").hidde
 
 /* ---------- what a marker is ---------- */
 const title=m=>m.resourceType||m.noteName||m.name||LABEL[m.category];
+const hasDifficulty=c=>c==="missions"||c==="outposts";
 const NEST={egg:"Nest with an egg",nest:"Nest here, no egg right now",empty:"Possible nest spot, empty right now"};
 function about(m){
+  if(m.category==="dams")return "";
   if(m.category==="spawns")return m.scope==="cave"?"Can spawn in this area, in a cave":"Can spawn in this area";
-  if(m.category==="resources")return m.count===1?"1 node here":`About ${m.count} nodes here`;
+  if(m.category==="lootspots"||m.state==="spot")return "Can appear here, not here right now";
+  if(m.state==="here")return hasDifficulty(m.category)?[m.category==="missions"?"Mission reward":"Outpost reward",m.detail].filter(Boolean).join(", "):"This kind of crate is here now";
+  if(m.category==="resources")return m.count===1?"1 node here":`About ${m.count.toLocaleString()} nodes around here`;
+  if(m.category==="drops"||m.category==="outposts")return m.detail||"";
   const parts=[m.category==="nests"?(NEST[m.state]||"Active now"):m.category==="terminals"?"Transfer items, creatures and survivors":m.category==="watchtowers"?(m.obtained?"Unlocked":"Not unlocked yet"):m.category==="notes"?(/dossier/i.test(m.detail||m.noteName||"")?"Creature dossier":m.scope==="boss"?"Boss arena note":"Explorer note"):LABEL[m.category].replace(/s$/,"")];
   if(m.detail&&!/dossier/i.test(m.detail))parts.push(m.detail);
   if(m.scope==="cave")parts.push("in a cave or under cover");
   return parts.join(", ");
 }
-function shape(m,size){const s=el("img",{class:"ico",src:`art/icons/${m.icon||"map-icon"}.webp`,alt:"",draggable:false});if(size)s.style.setProperty("--size",size+"px");return s}
+function shape(m,size){const s=el("img",{class:"ico",src:`art/icons/${m.icon||"map-icon"}.webp`,alt:"",draggable:false});
+  if(m.icon==="obelisk"){s.classList.add("beacon");const c=/^(red|green|blue|purple|tek)\b/i.exec(m.name||"")?.[1].toLowerCase();if(c&&m.category==="terminals")s.dataset.beam=c}
+  if(size)s.style.setProperty("--size",size+"px");return s}
 function away(m){
   if(!state.you)return null;
   if(m.category==="spawns"&&state.you.lon>=m.left&&state.you.lon<=m.left+m.width&&state.you.lat>=m.top&&state.you.lat<=m.top+m.height)return {d:0,text:"You are inside it"};
@@ -35,41 +42,42 @@ function away(m){
 
 /* ---------- filtering ---------- */
 const wildTab=()=>state.tab==="creatures"&&!!state.data.enabled.spawns;
-const shows=c=>!wildTab()&&(state.layer==="all"||state.layer===c);
+const itemTab=()=>state.tab==="items"&&!!state.data.itemsReady;
+const resTab=()=>!listTab()&&state.layer==="resources";
+const listTab=()=>wildTab()||itemTab();
+const shows=c=>!listTab()&&(state.layer==="all"||state.layer===c);
 function visible(){
   if(wildTab())return state.areas;
+  if(itemTab())return state.places;
   const q=state.query.toLowerCase();
-  return [...state.data.markers.filter(m=>state.data.enabled[m.category]&&shows(m.category)),...(shows("resources")?state.pins:[])].filter(m=>{
+  if(resTab())return state.pins;
+  return state.data.markers.filter(m=>state.data.enabled[m.category]&&shows(m.category)).filter(m=>{
     if(q&&!`${title(m)} ${m.detail||""} ${LABEL[m.category]}`.toLowerCase().includes(q))return false;
     if(m.category==="watchtowers"&&state.towers==="locked"&&m.obtained)return false;
     if(m.category==="nests"&&state.nests!=="all"&&(state.nests==="egg"?m.state!=="egg":m.state==="empty"))return false;
-    if(m.category==="missions"&&state.difficulty!=="all"&&(m.difficulty||"none")!==state.difficulty)return false;
+    if(hasDifficulty(m.category)&&state.difficulty!=="all"&&(m.difficulty||"none")!==state.difficulty)return false;
     if(m.category==="notes"&&state.scope!=="all")return state.scope==="unobtained"?!m.obtained:m.scope===state.scope;
     return true;
   });
 }
-const find=id=>state.data.markers.find(m=>m.id===id)||state.areas.find(m=>m.id===id)||state.pins.find(m=>m.id===id)||(state.chosenMarker?.id===id?state.chosenMarker:null);
+const find=id=>itemTab()&&state.places.find(m=>m.id===id)||state.data.markers.find(m=>m.id===id)||state.areas.find(m=>m.id===id)||state.places.find(m=>m.id===id)||state.pins.find(m=>m.id===id)||(state.chosenMarker?.id===id?state.chosenMarker:null);
 
 /* ---------- drawing ---------- */
 function drawLayers(){
-  const counts={all:0};for(const m of state.data.markers)if(state.data.enabled[m.category]){counts[m.category]=(counts[m.category]||0)+1;counts.all++}
+  const counts={all:0};for(const m of state.data.markers)if(state.data.enabled[m.category]&&m.state!=="spot"){counts[m.category]=(counts[m.category]||0)+1;counts.all++}
   const spots=state.data.enabled.nests?state.data.markers.filter(m=>m.state==="empty").length:0; // 1/5 = one nest now, five places where one can appear
   const types=state.data.resourceTypes||[];counts.resources=types.length; // kinds of resource, not nodes
   const slid=$("layers").scrollLeft;
   $("layers").replaceChildren(...LAYERS.filter(([k])=>k==="all"||(["nests","watchtowers","terminals"].includes(k)?state.data.enabled[k]:state.data.enabled[k]!==false)).map(([k,name,icon])=>{
     const b=el("button",{class:"layer",type:"button"},shape({icon}),el("span",{textContent:name}),k==="all"?null:el("i",{textContent:k==="nests"&&spots?`${counts.nests-spots}/${counts.nests}`:counts[k]||0}));
     b.setAttribute("aria-pressed",String(state.layer===k));
-    b.onclick=()=>{state.layer=k;if(k!=="resources"&&k!=="all"&&state.chosenMarker&&state.chosenMarker.category!==k)state.chosen=state.chosenMarker=null;draw()};
+    b.onclick=()=>{state.layer=k;if(state.chosenMarker&&(k==="all"?state.chosenMarker.category==="resources":state.chosenMarker.category!==k))state.chosen=state.chosenMarker=null;draw()};
     return b;
   }));
   $("layers").scrollLeft=slid;
-  const r=$("resource");
-  r.replaceChildren(el("option",{value:"",textContent:state.data.resourcesScanning?"Scanning the map":types.length?"All resources":"None found yet"}),...types.map(t=>el("option",{value:t.name,textContent:`${t.name} (${t.count})`})));
-  r.disabled=!types.length;r.value=types.some(t=>t.name===state.resource)?state.resource:"";
-  $("resourceField").hidden=state.data.enabled.resources===false||!shows("resources");
-  const wild=wildTab();$("tabs").hidden=!state.data.enabled.spawns;$("layers").hidden=wild;const mods=(state.data.spawnTypes||[]).some(t=>t.mod);if(!mods)state.creatureScope=$("creatureScope").value="all";$("creatureField").hidden=!wild||!mods;
-  for(const b of $("tabs").children)b.setAttribute("aria-pressed",String((b.dataset.tab==="creatures")===wild));
-  $("search").placeholder=$("searchLabel").textContent=wild?"Search creatures":"Search locations";
+  const wild=listTab(),beasts=wildTab(),items=itemTab();$("tabs").hidden=!state.data.enabled.spawns&&!state.data.itemsReady;$("tabs").children[1].hidden=!state.data.enabled.spawns;$("tabs").children[2].hidden=!state.data.itemsReady;$("layers").hidden=wild;$("itemField").hidden=!items;const mods=(state.data.spawnTypes||[]).some(t=>t.mod);if(!mods)state.creatureScope=$("creatureScope").value="all";$("creatureField").hidden=!beasts||!mods;
+  for(const b of $("tabs").children)b.setAttribute("aria-pressed",String(b.dataset.tab===(items?"items":beasts?"creatures":"map")));
+  $("search").placeholder=$("searchLabel").textContent=items?"Search items, such as rex saddle":beasts?"Search creatures":resTab()?"Search resources":"Search locations";
   drawDifficulty();
   $("nestField").hidden=wild||state.layer!=="nests"||!state.data.markers.some(m=>m.category==="nests"&&m.state);
   if($("nestField").hidden)state.nests=$("nestScope").value="all";
@@ -77,9 +85,9 @@ function drawLayers(){
   $("noteField").hidden=state.data.enabled.notes===false||!shows("notes");
 }
 function drawDifficulty(){
-  const missions=state.data.enabled.missions?state.data.markers.filter(m=>m.category==="missions"):[],levels=[["easy","Gamma"],["medium","Beta"],["hard","Alpha"]];
-  const any=missions.some(m=>m.difficulty);if(!any)state.difficulty="all";
-  $("difficultyField").hidden=!any||!shows("missions");
+  const all=state.data.markers.filter(m=>hasDifficulty(m.category)&&state.data.enabled[m.category]),missions=all.filter(m=>shows(m.category)),levels=[["easy","Gamma"],["medium","Beta"],["hard","Alpha"]];
+  const any=missions.some(m=>m.difficulty);if(!all.some(m=>m.difficulty))state.difficulty="all";
+  $("difficultyField").hidden=!any;
   const options=levels.map(([k,name])=>{return [k,`${name} (${missions.filter(m=>m.difficulty===k).length})`]});
   const none=missions.filter(m=>!m.difficulty).length;if(none||state.difficulty==="none")options.push(["none",`No set difficulty (${none})`]);
   $("difficulty").replaceChildren(el("option",{value:"all",textContent:"All difficulties"}),...options.map(([value,textContent])=>el("option",{value,textContent})));
@@ -94,18 +102,55 @@ function draw(){
       z.setAttribute("aria-label",`${m.name} spawn area, latitude ${fixed(m.lat)}, longitude ${fixed(m.lon)}`);if(state.chosen===m.id)z.setAttribute("aria-current","true");
       Object.assign(z.style,{left:m.left+m.width/2+"%",top:m.top+m.height/2+"%",width:m.width+"%",height:m.height+"%"});z.dataset.id=m.id;zones.append(z);continue;
     }
-    const res=m.category==="resources",size=res?26:m.category==="notes"?32:36,spot=`${m.lat},${m.lon}`,nth=spots.get(spot)||0;spots.set(spot,nth+1);
-    const b=el("button",{class:`pin${res?" plain":""}${m.obtained||m.state==="empty"?" found":""}${state.track?.markerId===m.id?" tracked":""}`,type:"button",title:title(m)},shape(m,size));
+    const size=m.category==="resources"?26:m.category==="notes"?32:m.icon==="obelisk"?42:36,spot=`${m.lat},${m.lon}`,nth=spots.get(spot)||0;spots.set(spot,nth+1);
+    const b=el("button",{class:`pin${m.obtained||m.state==="empty"||m.state==="spot"?" found":""}${state.track?.markerId===m.id?" tracked":""}`,type:"button",title:title(m)},shape(m,size));
     b.setAttribute("aria-label",`${title(m)}, latitude ${fixed(m.lat)}, longitude ${fixed(m.lon)}`);
     if(state.chosen===m.id)b.setAttribute("aria-current","true");
     b.style.left=m.lon+"%";b.style.top=m.lat+"%";if(nth)b.style.marginLeft=nth*16+"px"; // side by side when one node gives several things
     b.dataset.id=m.id;frag.append(b);
   }
+  if(resTab()&&heatMap())zones.append(heatMap());
   $("pins").replaceChildren(frag);$("areas").replaceChildren(zones);
   drawList(list);drawOverlay();drawCard();
   const linked=current()?.linked;
-  $("empty").hidden=!linked||list.length>0||!!state.you&&!wildTab()&&(state.layer==="all"||state.data.markers.some(m=>m.category===state.layer));
-  $("empty").textContent=wildTab()?wildMessage():state.query?`Nothing matches "${state.query}".`:!state.data.generatedAt?"Waiting for the game server to send its map.":state.layer!=="all"&&!state.data.markers.some(m=>m.category===state.layer)?`No ${(LABEL[state.layer]||"locations").toLowerCase()} from the game server yet. This page updates by itself.`:"Nothing to show. Choose another category.";
+  $("empty").hidden=!linked||list.length>0||!!state.you&&!listTab()&&!resTab()&&(state.layer==="all"||state.data.markers.some(m=>m.category===state.layer));
+  $("empty").textContent=itemTab()?itemMessage():wildTab()?wildMessage():resTab()?resourceMessage():state.query&&state.layer==="all"&&resourceRows().length?`"${state.query}" matches a resource. Open Resources to see where it is.`:state.query?`Nothing matches "${state.query}".`:(state.layer==="loot"||state.layer==="drops")&&state.data.generatedAt&&Date.now()-Date.parse(state.data.generatedAt)>90000?`The game server is offline. ${state.layer==="drops"?"Orbital supply drops":"Supply crates"} show again when it is running.`:!state.data.generatedAt?"Waiting for the game server to send its map.":state.layer!=="all"&&!state.data.markers.some(m=>m.category===state.layer)?`No ${(LABEL[state.layer]||"locations").toLowerCase()} from the game server yet. This page updates by itself.`:"Nothing to show. Choose another category.";
+}
+// The heat map arrives as 128 x 128 strengths and is drawn once as one small picture that the browser stretches over the map.
+let heatDone=null;
+function heatMap(){
+  if(!state.heat)return null;if(heatDone?.from===state.heat)return heatDone.canvas;
+  const size=Math.sqrt(state.heat.length),canvas=el("canvas",{class:"heat",width:size,height:size}),c=canvas.getContext("2d"),img=c.createImageData(size,size);
+  for(let i=0;i<state.heat.length;i++){
+    const v=parseInt(state.heat[i],36)/35; // yellow where there is some, red where there is most
+    img.data.set([255,Math.round(215-165*v),Math.round(70-30*v),v<.15?v/.15*50:50+(v-.15)/.85*125],i*4);
+  }
+  c.putImageData(img,0,0);heatDone={from:state.heat,canvas};return canvas;
+}
+/* ---------- resources ---------- */
+function resourceRows(){const q=state.query.toLowerCase();return (state.data.resourceTypes||[]).filter(t=>!q||t.name.toLowerCase().includes(q))}
+function resourceMessage(){
+  if(!(state.data.resourceTypes||[]).length)return state.data.resourcesScanning?"The game server is scanning the map for resources.":"The game server has not sent any resources yet.";
+  return !state.resource?"Choose a resource to see where it can be found.":"Loading areas.";
+}
+let resourceKey="";
+function drawResources(){
+  const rows=resourceRows(),key=JSON.stringify([rows.map(t=>t.name+t.icon),state.resource,state.server,state.pins.length]);
+  $("count").textContent=!current()?.linked?"":`${rows.length} resource${rows.length===1?"":"s"} ${state.data.resourcesScanning?"so far, the game is still scanning and adds more as it goes":"on this map"}`;
+  $("handleText").textContent=document.body.dataset.sheet==="open"?"Show map":state.resource||"Choose a resource";
+  if(key===resourceKey&&$("list").dataset.kind==="resources")return;
+  resourceKey=key;const top=$("list").dataset.kind==="resources"?$("list").scrollTop:0;$("list").dataset.kind="resources";
+  $("list").replaceChildren(...rows.map(t=>{
+    const on=t.name===state.resource,b=el("button",{class:"row creature",type:"button"},shape({icon:t.icon}),el("b",{textContent:t.name}),el("span",{textContent:""}),on&&state.pins.length?el("small",{textContent:"Red means more of it, pins mark the best spots"}):null);
+    b.dataset.resource=t.name;b.setAttribute("aria-pressed",String(on));return b;
+  }));
+  $("list").scrollTop=top;
+}
+async function pickResource(name){
+  state.resource=name===state.resource?"":name;state.heat="";state.pins=[];state.chosen=state.chosenMarker=null;draw();
+  try{await loadResource()}catch(e){toast(e.message)}
+  if(narrow()&&state.resource)sheet(false);
+  draw();if(state.pins.length)fit();
 }
 const here=name=>(state.data.spawnTypes||[]).find(t=>t.name===name);
 const areaCount=n=>`${n} area${n===1?"":"s"}`;
@@ -136,13 +181,51 @@ async function pickCreature(name){
   state.creature=name===state.creature?"":name;state.areas=[];state.chosen=state.chosenMarker=null;draw();
   try{await loadAreas()}catch(e){toast(e.message)}
   if(narrow()&&state.creature)sheet(false);
-  draw();if(state.areas.length)showAreas();
+  draw();if(state.areas.length)showAreas(state.areas);
 }
+/* ---------- item finder ---------- */
+const placeCount=n=>`${n} place${n===1?"":"s"}`;
+function itemMessage(){return !state.item?"Search for an item and pick it to see where it can be found.":state.itemOther.length?`${state.item} comes from: ${state.itemOther.slice(0,6).join("; ")}. The map does not show where those are yet.`:"Looking for places."}
+function nowText(){
+  const here=state.places.filter(m=>m.state==="here").length,spots=state.places.length-here;
+  return [here?`${here} on the map now`:"",spots?`${spots} faded pin${spots===1?"":"s"} where one can appear`:"",state.itemOther.length?`${state.places.length?"also from":"from"} ${state.itemOther.slice(0,8).join("; ")}`:""].filter(Boolean).join(", ");
+}
+let itemKey="";
+function drawItems(){
+  const key=JSON.stringify([state.items,state.item,state.server,state.places.length,state.itemOther]),n=state.itemTotal;
+  $("count").textContent=!current()?.linked?"":n>state.items.length?`First ${state.items.length} of ${n} items, search to narrow it down`:`${n} item${n===1?"":"s"}`;
+  $("handleText").textContent=document.body.dataset.sheet==="open"?"Show map":state.item?`${state.item}, ${placeCount(state.places.length)}`:"Find an item";
+  if(key===itemKey&&$("list").dataset.kind==="items")return;
+  itemKey=key;const top=$("list").dataset.kind==="items"?$("list").scrollTop:0;$("list").dataset.kind="items";
+  $("list").replaceChildren(...state.items.map(t=>{
+    const on=t.name===state.item,from=[t.crates?`${t.crates} kind${t.crates===1?"":"s"} of crate`:"",t.missions?`${t.missions} mission${t.missions===1?"":"s"}`:""].filter(Boolean).join(", ");
+    const b=el("button",{class:"row creature item",type:"button"},shape({icon:t.icon}),el("b",{textContent:t.name}),el("span",{textContent:on?placeCount(state.places.length):""}),el("small",{textContent:on?nowText()||from:from}));
+    b.dataset.item=t.name;b.setAttribute("aria-pressed",String(on));return b;
+  }));
+  $("list").scrollTop=top;
+}
+async function loadItems(){
+  if(!current()?.linked||!itemTab())return;const server=state.server,q=state.query,type=state.itemType;
+  const x=await api(`items?server=${encodeURIComponent(server)}&q=${encodeURIComponent(q)}&type=${type}`);if(server===state.server&&q===state.query&&type===state.itemType){state.items=x.items;state.itemTotal=x.total}
+}
+async function loadPlaces(){
+  const server=state.server,name=state.item;if(!current()?.linked||!name){state.places=[];state.itemOther=[];return}
+  const x=await api(`item?server=${encodeURIComponent(server)}&name=${encodeURIComponent(name)}`).catch(e=>{if(e.status===404)return {places:[],other:[]};throw e});if(server===state.server&&name===state.item){state.places=x.places;state.itemOther=x.other}
+}
+async function pickItem(name){
+  state.item=name===state.item?"":name;state.places=[];state.itemOther=[];state.chosen=state.chosenMarker=null;draw();
+  try{await loadPlaces()}catch(e){toast(e.message)}
+  if(narrow()&&state.places.length)sheet(false);
+  draw();if(state.places.length)fit();
+}
+let itemTimer;function searchItems(){clearTimeout(itemTimer);itemTimer=setTimeout(async()=>{try{await loadItems();draw();$("list").scrollTop=0}catch(e){toast(e.message)}},200)}
 function setTab(tab){
-  state.tab=tab;memory.set("tab",tab);state.query=$("search").value="";state.chosen=state.chosenMarker=null;draw();$("list").scrollTop=0;
+  state.tab=tab;memory.set("tab",tab);state.query=$("search").value="";state.chosen=state.chosenMarker=null;draw();$("list").scrollTop=0;if(itemTab())searchItems();
 }
 function drawList(list){
   if(wildTab()){drawCreatures();return}
+  if(itemTab()){drawItems();return}
+  if(resTab()){drawResources();return}
   $("list").dataset.kind="places";
   const rows=list.map(m=>({m,a:away(m)}));
   rows.sort((x,y)=>x.a&&y.a?x.a.d-y.a.d:title(x.m).localeCompare(title(y.m),undefined,{numeric:true}));
@@ -151,7 +234,7 @@ function drawList(list){
   $("handleText").textContent=document.body.dataset.sheet==="open"?"Show map":`Show ${rows.length} location${rows.length===1?"":"s"}`;
   const top=$("list").scrollTop;
   $("list").replaceChildren(...shown.map(({m,a})=>{
-    const b=el("button",{class:`row${m.obtained||m.state==="empty"?" found":""}`,type:"button"},shape(m),el("b",{textContent:title(m)}),el("span",{class:"gps",textContent:`${fixed(m.lat)}, ${fixed(m.lon)}`}),el("small",{textContent:[m.obtained&&m.category==="notes"?"Found":about(m),a?.text].filter(Boolean).join(", ")}));
+    const b=el("button",{class:`row${m.obtained||m.state==="empty"||m.state==="spot"?" found":""}`,type:"button"},shape(m),el("b",{textContent:title(m)}),el("span",{class:"gps",textContent:`${fixed(m.lat)}, ${fixed(m.lon)}`}),el("small",{textContent:[m.obtained&&m.category==="notes"?"Found":about(m),a?.text].filter(Boolean).join(", ")}));
     b.dataset.id=m.id;if(state.chosen===m.id)b.setAttribute("aria-current","true");return b;
   }));
   $("list").scrollTop=top;
@@ -196,7 +279,7 @@ function choose(id,{centre=false}={}){
 }
 async function setTrack(m){
   state.busy=true;drawCard();
-  try{apply(await post("track",m?{server:state.server,markerId:m.id,resourceType:m.category==="resources"?m.resourceType:"",creature:m.category==="spawns"?m.name:""}:{server:state.server,markerId:null}));if(!m)toast("Stopped tracking")}
+  try{apply(await post("track",m?{server:state.server,markerId:m.id,resourceType:m.category==="resources"?m.resourceType:"",creature:m.category==="spawns"?m.name:"",item:m.category==="lootspots"||m.state==="here"?state.item:""}:{server:state.server,markerId:null}));if(!m)toast("Stopped tracking")}
   catch(e){toast(e.message)}
   state.busy=false;draw();quick=Date.now()+20000;schedule(1500);
 }
@@ -223,8 +306,8 @@ function layout(){
 }
 function fit(){const a=area();view.base=Math.max(220,Math.min(a.w-(narrow()?16:60),a.h-a.bottom-(narrow()?40:60)));view.scale=1;view.x=view.y=0;layout();if(narrow())view.y=Math.max(view.y,24),$("world").style.transform=`translate(${view.x}px,${view.y}px)`}
 function zoom(factor,cx,cy){const a=area(),next=Math.min(14,Math.max(1,view.scale*factor)),k=next/view.scale;cx??=a.w/2;cy??=(a.h-a.bottom)/2;view.x=cx-(cx-view.x)*k;view.y=cy-(cy-view.y)*k;view.scale=next;layout()}
-function showAreas(){ // the whole map, or closer when every area is in one part of it
-  const x1=Math.min(...state.areas.map(m=>m.left)),x2=Math.max(...state.areas.map(m=>m.left+m.width)),y1=Math.min(...state.areas.map(m=>m.top)),y2=Math.max(...state.areas.map(m=>m.top+m.height));
+function showAreas(list){ // the whole map, or closer when every area is in one part of it
+  const x1=Math.min(...list.map(m=>m.left)),x2=Math.max(...list.map(m=>m.left+m.width)),y1=Math.min(...list.map(m=>m.top)),y2=Math.max(...list.map(m=>m.top+m.height));
   fit();const k=Math.min(5,75/Math.max(x2-x1,y2-y1,1));if(k>1.3){view.scale=k;goTo({lon:(x1+x2)/2,lat:(y1+y2)/2},k)}
 }
 function goTo(p,min=2.5){const a=area();view.scale=Math.max(view.scale,min);const s=view.base*view.scale;view.x=a.w/2-s*p.lon/100;view.y=(a.h-a.bottom)/2-s*p.lat/100;layout()}
@@ -271,11 +354,11 @@ async function loadServers(){
 }
 async function loadMap(){
   if(!current()?.linked)return;const server=state.server,x=await api(`snapshot?server=${encodeURIComponent(server)}`);if(server!==state.server)return;
-  state.data=x;if(state.resource&&!x.resourceTypes.some(t=>t.name===state.resource)){state.resource="";state.pins=[]}
+  state.data=x;if(state.resource&&!x.resourceTypes.some(t=>t.name===state.resource)){state.resource="";state.heat="";state.pins=[]}
 }
 async function loadResource(){
-  const server=state.server,type=state.resource;if(!current()?.linked){state.pins=[];return}
-  const x=await api(`resources?server=${encodeURIComponent(server)}&type=${encodeURIComponent(type)}`);if(server===state.server&&type===state.resource)state.pins=x.markers;
+  const server=state.server,type=state.resource;if(!current()?.linked||!type){state.heat="";state.pins=[];return}
+  const x=await api(`resources?server=${encodeURIComponent(server)}&type=${encodeURIComponent(type)}`);if(server===state.server&&type===state.resource){state.heat=x.heat;state.pins=x.spots}
 }
 async function loadAreas(){
   const server=state.server,type=state.creature;if(!current()?.linked||!type){state.areas=[];return}
@@ -304,33 +387,33 @@ async function refresh(force=false){
   try{
     const now=Date.now();
     if(force===true||now>=nextServers){await loadServers();nextServers=now+(current()?.linked&&current()?.mapImage?300000:15000)}
-    if(force===true||now>=nextMap){await loadMap();const scan=state.data.resourceTypes.map(t=>t.name+t.count).join();if(force===true||scan!==state.scan){await loadResource();state.scan=scan}const wild=(state.data.spawnTypes||[]).map(t=>t.name+t.count).join();if(force===true||wild!==state.wild){await loadAreas();state.wild=wild}nextMap=now+(waiting()?8000:30000)}
+    if(force===true||now>=nextMap){await loadMap();const scan=state.data.resourceTypes.map(t=>t.name+t.count).join();if(force===true||scan!==state.scan){await loadResource();state.scan=scan}const wild=(state.data.spawnTypes||[]).map(t=>t.name+t.count).join();if(force===true||wild!==state.wild){await loadAreas();state.wild=wild}if(itemTab()){await loadItems();await loadPlaces()}nextMap=now+(waiting()?8000:30000)}
     await loadYou();showStatus();draw();
   }catch(e){if(e.status===403){nextServers=0;state.data.markers=[]}else setStatus("down","Website not reachable")}
   running=false;schedule(Date.now()<quick||state.track&&!state.track.sent?3000:10000);
 }
 
-$("server").onchange=async()=>{state.server=$("server").value;memory.set("server",state.server);Object.assign(state,{data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null},resource:"",pins:[],creature:"",areas:[],chosen:null,chosenMarker:null,you:null,track:null});gate();draw();fit();refresh(true)};
+$("server").onchange=async()=>{state.server=$("server").value;memory.set("server",state.server);Object.assign(state,{data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null},resource:"",heat:"",pins:[],creature:"",areas:[],item:"",items:[],itemTotal:0,places:[],itemOther:[],chosen:null,chosenMarker:null,you:null,track:null});gate();draw();fit();refresh(true)};
 $("gateForm").onsubmit=async e=>{e.preventDefault();$("claim").disabled=true;$("gateMessage").textContent="";
   try{const r=await post("link/claim",{server:state.server,code:$("code").value.trim()});$("code").value="";if(r.server&&r.server!==state.server){await refresh(true);$("server").value=r.server;$("server").onchange()}toast("Survivor linked");await refresh(true);fit()}catch(err){$("gateMessage").textContent=err.message}
   $("claim").disabled=false};
 $("unlink").onclick=()=>{$("unlinkMessage").textContent="";$("unlinkBox").showModal()};
 $("unlinkNo").onclick=()=>$("unlinkBox").close();
 $("unlinkYes").onclick=async()=>{$("unlinkYes").disabled=true;
-  try{await post("link/unlink",{});Object.assign(state,{data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null},resource:"",pins:[],creature:"",areas:[],chosen:null,chosenMarker:null,you:null,track:null,arrivedAt:0});$("unlinkBox").close();toast("Unlinked");draw();await refresh(true)}
+  try{await post("link/unlink",{});Object.assign(state,{data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null},resource:"",heat:"",pins:[],creature:"",areas:[],item:"",items:[],itemTotal:0,places:[],itemOther:[],chosen:null,chosenMarker:null,you:null,track:null,arrivedAt:0});$("unlinkBox").close();toast("Unlinked");draw();await refresh(true)}
   catch(e){$("unlinkMessage").textContent=e.message}
   $("unlinkYes").disabled=false};
 $("code").oninput=e=>{e.target.value=e.target.value.replace(/\D/g,"")};
-$("search").oninput=e=>{state.query=e.target.value.trim();draw()};
+$("search").oninput=e=>{state.query=e.target.value.trim();if(itemTab())searchItems();draw()};
 $("search").onfocus=()=>{if(narrow())sheet(true)};
 $("difficulty").onchange=e=>{state.difficulty=e.target.value;draw()};
 $("nestScope").onchange=e=>{state.nests=e.target.value;draw()};
 $("towerScope").onchange=e=>{state.towers=e.target.value;draw()};
 $("scope").onchange=e=>{state.scope=e.target.value;draw()};
-$("resource").onchange=async e=>{state.resource=e.target.value;state.pins=[];try{await loadResource()}catch(err){toast(err.message)}draw();if(narrow()&&state.resource)sheet(false)};
 $("creatureScope").onchange=e=>{state.creatureScope=e.target.value;draw();$("list").scrollTop=0};
+$("itemType").onchange=e=>{state.itemType=e.target.value;searchItems()};
 $("tabs").onclick=e=>{const b=e.target.closest("button");if(b)setTab(b.dataset.tab)};
-$("list").onclick=e=>{const c=e.target.closest(".creature");if(c){pickCreature(c.dataset.creature);return}const r=e.target.closest(".row");if(r)choose(r.dataset.id,{centre:true})};
+$("list").onclick=e=>{const c=e.target.closest(".creature");if(c){c.dataset.resource?pickResource(c.dataset.resource):c.dataset.item?pickItem(c.dataset.item):pickCreature(c.dataset.creature);return}const r=e.target.closest(".row");if(r)choose(r.dataset.id,{centre:true})};
 $("zoomIn").onclick=()=>zoom(1.6);$("zoomOut").onclick=()=>zoom(1/1.6);$("fit").onclick=fit;
 $("findMe").onclick=()=>state.you&&goTo(state.you,3);
 $("trackingStop").onclick=()=>setTrack(null);

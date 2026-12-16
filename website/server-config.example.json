@@ -6,8 +6,10 @@
       "name": "The Island",
       "mapImageFile": "",
       "enabled": {
-        "missions": true, "veins": true, "loot": true, "artifacts": true,
-        "notes": true, "glitches": true, "resources": true, "playerLocation": true
+        "missions": true, "outposts": true, "nests": true, "veins": true,
+        "loot": true, "drops": true, "dams": true, "artifacts": true,
+        "watchtowers": true, "terminals": true, "notes": true, "glitches": true,
+        "resources": true, "spawns": true, "items": true, "playerLocation": true
       }
     },
     { "id": "second-map", "name": "Second map" }

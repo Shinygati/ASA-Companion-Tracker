@@ -30,6 +30,34 @@ On maps that have them (Dragontopia), the mod lists every watchtower and checks 
 
 The **Creature tracker** tab lists the creatures that can spawn on the map, including any that mods add. Choosing one marks the areas where it can spawn; a dashed outline means a cave. These are spawn areas, not live creatures. The mod reads them from the game's own spawn managers, so a map or mod that spawns creatures in another way will not show them.
 
+## Outposts
+
+Lost Colony's outposts are missions in the game, but have their own button, **Outposts**, with the names players see: Molten Works, Marksman's Hold, Breeding Pits, Gladiator's Keep, Outpost Defense and Resource Cache, with their size and difficulty. Other maps get the button only once the game server has sent one. The difficulty filter works here too.
+
+## Orbital supply drops
+
+Orbital supply drops have their own button, **Orbital supply drops**. It is always there on Extinction and Astraeos. On any other map it appears once the game server has sent a drop, and then stays for that map. The drops themselves are shown only while they are in the game.
+
+## Deep sea loot crates
+
+Supply crates and orbital supply drops disappear when the game server restarts, so they are taken off the map about 90 seconds after the server goes offline and come back when it is running.
+
+Many deep sea loot crates spawn inside or below the ground, where nobody can reach them. `deep-sea-crates.json` lists the spots players can reach, as `[latitude, longitude]` for each map.
+
+- **Ragnarok** is marked `"complete": true`: only the five known desert spots are shown, bright when a crate is there and faded when not.
+- **The Island, The Center and Scorched Earth** have lists that may miss some spots, so every crate stays on the map and the others say "may be out of reach".
+- Maps that are not in the file show every crate.
+
+You can add spots or maps to the file and restart the website. Set `complete` to `true` once a list is right for your map. The spots come from the ARK Official Community Wiki and player guides.
+
+## Item finder
+
+The **Item finder** tab lets players search for an item, such as a weapon, armour, saddle or structure, and shows where it can be found: supply crates and missions that are on the map now, and faded pins where such a crate can appear. Sources without a known place are listed by name.
+
+The mod reads the loot of each kind of crate and mission while the server runs, so custom loot in `Game.ini` and loot changed by other mods is followed. Items from mods show their own name and get their icon from the game. A kind of crate is listed once it has appeared since the website first ran, so the list fills up over time.
+
+Players never see what is inside a particular crate. An item that is only known from crate contents stays hidden until at least three crates of that kind were read. Creature and boss drops are not included. The list is kept in `loot-<id>.json`.
+
 ## Scanning
 
 Watchtowers, terminals, spawn areas and resources are scanned when the website asks for it. The game server checks in every 10 seconds and the website's answer carries the request, so it does not matter which of the two starts first, and either can restart on its own.
@@ -67,7 +95,7 @@ Select a location on the website and press **Track in game**. The game server as
 
 `"mapArt": "TheIsland"` forces one of the included pictures.
 
-`art/icons` holds the item icons. Resources without one, such as modded resources, get theirs from the game automatically: after the resource scan, the website waits until a player is online, that player's game draws the item's own icon in the background, and the website keeps it in `icons/` next to `server-config.json`. Each icon is made once. Delete a file there and restart to have it made again. Until then the resource shows the fiber icon.
+`art/icons` holds the item icons. Resources and item finder items without one, such as modded ones, get theirs from the game automatically. While a player is online, that player's game draws the missing icons in the background, one after the other, and the website keeps them in `icons/` next to `server-config.json`. Nobody has to open anything on the website. Icons of items someone is looking at come first. A new server can need hundreds, so this takes a while the first time; it continues whenever someone is online. Each icon is made once. Delete a file there and restart to have it made again. Until then the item shows the fiber icon.
 
 You can also add one yourself. A resource gets its own icon when a file with its name is there, such as `art/icons/my-resource.webp` for "My Resource". See [CREDITS.md](CREDITS.md) for where the art comes from.
 
@@ -77,7 +105,9 @@ The mod sends each note's index and location. Titles come from `note-titles.json
 
 ## Resources
 
-The mod goes through all harvestable foliage in small steps, **once per server start**, or when the website has no finished list for the map. It counts nodes per 70 m square and sends those counts with the position of one node per square, never single nodes. The website keeps the list in `resources-<id>.json`. Later scans add what is new and never remove anything; to start over, stop the website, delete that file and start it again. Players pick a resource type to see its locations.
+The mod goes through all harvestable foliage **once per server start**, 60 seconds after it starts, or when the website has no finished list for the map. With nobody connected it works at full speed, because the short lag bothers no one. With players online it takes small steps instead. Very dense foliage is sampled, so its counts are estimates. It counts nodes per 70 m square and sends those counts with the position of one node per square, never single nodes. The website keeps the list in `resources-<id>.json`. Later scans add what is new and never remove anything; to start over, stop the website, delete that file and start it again. Under **Resources**, players pick a resource to see a soft heat map of where it grows: yellow where there is some, red where there is most. Up to 24 pins mark the best spots, which can be tracked in game. The map never draws single nodes, so it stays fast on phones. For a resource that is nearly everywhere, only its richer parts stand out.
+
+In singleplayer the game only loads the part of the map around the player, so the list only covers the places that were loaded during a scan. A dedicated server normally has the whole map loaded.
 
 ## Clusters
 
@@ -96,7 +126,7 @@ Players link once for the whole cluster.
 
 ## Settings per server
 
-`enabled` can switch off `missions`, `nests`, `veins`, `loot`, `artifacts`, `notes`, `glitches`, `watchtowers`, `terminals`, `spawns` (the creature tracker), `resources` or `playerLocation`. `catalogFile` adds fixed markers; see `catalog.example.json`. `mapImageFile` sets the map picture.
+`enabled` can switch off `missions`, `outposts` (Lost Colony outposts), `nests`, `veins`, `loot`, `drops` (orbital supply drops), `dams` (beaver dams), `artifacts`, `notes`, `glitches`, `watchtowers`, `terminals`, `spawns` (the creature tracker), `items` (the item finder), `resources` or `playerLocation`. `catalogFile` adds fixed markers; see `catalog.example.json`. `mapImageFile` sets the map picture.
 
 ## Known limits
 

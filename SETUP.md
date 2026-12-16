@@ -96,7 +96,7 @@ If you change `publicUrl` later, start the website again and paste the new text:
 
 To use another account or start over, press **Unlink** on the website and enter the new code.
 
-The first data arrives within about 30 seconds. Watchtowers, terminals and creature spawn areas follow soon after. Resources take longer on big maps; they are scanned once for each server start, and the website keeps the list.
+The first data arrives within about 30 seconds. Watchtowers, terminals and creature spawn areas follow soon after. Resources are scanned once for each server start, beginning after 60 seconds, and the website keeps the list. The scan runs at full speed while nobody is connected, which can make the server lag briefly, and slower when players are online. Update the mod and the website together: an older website cannot read the newer mod's resource scan.
 
 ## Singleplayer on PC
 

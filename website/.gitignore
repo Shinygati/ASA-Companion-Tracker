@@ -7,3 +7,4 @@ spawns-*.json
 *.bak
 *.tmp
 /icons/
+loot-*.json

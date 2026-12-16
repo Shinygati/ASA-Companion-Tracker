@@ -1,20 +1,34 @@
 "use strict";
 const http=require("node:http"),fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),zlib=require("node:zlib");
-const modFeed=require("./mod-feed.js"),qr=require("./qr.js"),art=require("./art.js"),{Resources,itemName}=require("./resources.js"),{Icons}=require("./icons.js"),{Spawns}=require("./spawns.js");
+const modFeed=require("./mod-feed.js"),qr=require("./qr.js"),art=require("./art.js"),{Resources,itemName}=require("./resources.js"),{Icons}=require("./icons.js"),{Loot}=require("./loot.js"),{Spawns}=require("./spawns.js");
 const {load,mapKey,writePrivate}=require("./config.js");
 const root=__dirname,cfg=load(root),dataDir=cfg.dataDir;
 const ownFile=name=>path.isAbsolute(name)?name:[dataDir,root].map(d=>path.join(d,name)).find(f=>fs.existsSync(f))||path.join(dataDir,name);
 const storePath=path.join(dataDir,"server-data.json"),store=fs.existsSync(storePath)?JSON.parse(fs.readFileSync(storePath,"utf8")):{players:{},snapshots:{},sessions:{}};
 store.snapshots||={};
+for(const s of Object.values(store.snapshots))if(s.source==="mod"&&Array.isArray(s.markers)){s.markers=modFeed.resort(s.markers,s.map);if(s.enabled){s.enabled.dams??=s.enabled.loot;for(const c of ["drops","outposts"])s.enabled[c]??=s.markers.some(m=>m.category===c)}}
 store.sessions||={};
 store.unlocks||={};
 store.tracks||={};
 store.towers||={};
 const sessions=new Map(Object.entries(store.sessions)),positions=new Map(),linkCodes=new Map(),claimFailures=new Map(),warnedMaps=new Set(),warnedPlayers=new Set(),warnedSecrets=new Set();
-const categories=["spawns","missions","nests","veins","watchtowers","terminals","loot","artifacts","notes","glitches","resources"];
+const categories=["spawns","missions","outposts","nests","veins","watchtowers","terminals","loot","drops","dams","artifacts","notes","glitches","resources"];
 const catalogCategories=new Set(["artifacts","notes","glitches","resources"]);
-const catalogs=new Map(),resources=new Resources(dataDir),spawns=new Spawns(dataDir),icons=new Icons(dataDir,art,itemName);
-const itemLists=servers=>servers.filter(s=>s.enabled?.resources!==false).map(s=>resources.source(s.id)?.items);
+const catalogs=new Map(),resources=new Resources(dataDir),spawns=new Spawns(dataDir),icons=new Icons(dataDir,art,itemName),loot=new Loot(dataDir);
+// The bounds of the map, for crate spots. They come with every message from the game.
+const bounds=new Map();
+const OFFLINE=90000; // the page stops saying "Live" after the same time
+function markersNow(srv){const raw=store.snapshots[srv.id],list=Array.isArray(raw?.markers)?raw.markers:[];return raw?.source==="mod"&&Date.now()-Date.parse(raw.generatedAt)>OFFLINE?modFeed.withoutCrates(list,raw.map):list}
+function itemPlaces(srv,id,name){
+  if(srv.enabled?.items===false)return null;
+  const raw=store.snapshots[srv.id],on=new Set(Object.entries(raw?.enabled||{}).filter(([,v])=>v).map(([k])=>k));
+  return loot.places(srv.id,name,markersNow(srv).filter(m=>on.has(m.category)),bounds.get(srv.id)||srv.mapBounds||resources.get(srv.id).bounds,modFeed.crateKind,modFeed.reachable);
+}
+// Where pictures may be missing, most wanted first: items on someone's screen, resources, then everything in the item finder.
+const itemLists=servers=>[...servers.map(s=>looked.get(s.id)).filter(Boolean),...servers.filter(s=>s.enabled?.resources!==false).map(s=>resources.source(s.id)?.items),...servers.filter(s=>s.enabled?.items!==false).map(s=>loot.classes(s.id))];
+// Items without a picture that someone looked at in the item finder.
+const looked=new Map();
+function wantIcon(srv,cls,name){if(art.known(name))return;const m=looked.get(srv.id)||new Map();looked.set(srv.id,m);m.set(cls+"_C",name);if(m.size>200)m.delete(m.keys().next().value)}
 // A player's game draws the icon, so wait until someone is online.
 const askIcon=servers=>{const cls=icons.next(itemLists(servers.filter(s=>Object.keys(linkCodes.get(s.id)?.codes||{}).length)));return cls?`I|${cls}~`:""};
 for(const srv of cfg.servers){
@@ -47,14 +61,18 @@ function eos(req){return sessions.get(cookie(req))||null}
 const mapName=srv=>art.map(srv.mapArt)||art.map(store.snapshots[srv.id]?.map);
 const withIcon=m=>({...m,icon:m.icon||art.icon(m)});
 // Official maps that never have a category. Everywhere else its button stays on the page, empty until the game sends something.
-const NEVER={watchtowers:m=>m!=="Dragontopia",nests:m=>["TheIsland","TheCenter","Extinction"].includes(m),terminals:m=>m==="Dragontopia"||m==="Genesis"};
-const listed=(srv,c,map,markers=[])=>srv.enabled?.[c]!==false&&(!(NEVER[c]&&art.map(map)&&NEVER[c](art.map(map)))||markers.some(m=>m.category===c));
-function snapshotFor(srv,id){const raw=store.snapshots[srv.id]||{version:2,generatedAt:null,refreshSeconds:300,enabled:{},markers:[]};const catalog=catalogs.get(srv.id);const enabled={};for(const c of categories)enabled[c]=listed(srv,c,raw.map,raw.markers)||catalog?.enabled?.[c]===true;
-  const publicMarkers=Array.isArray(raw.markers)?raw.markers.filter(m=>enabled[m.category]&&raw.source==="mod"):[];
+const NEVER={dams:m=>m==="ScorchedEarth"||m==="Aberration",watchtowers:m=>m!=="Dragontopia",nests:m=>["TheIsland","TheCenter","Extinction"].includes(m),terminals:m=>m==="Dragontopia"||m==="Genesis"};
+// Some places belong to certain maps. Any other map gets the category only after the game has sent one; it then stays in
+// "seen" for that map, because a drop or an outpost is not always there.
+const ONLY={drops:["extinction","astraeos"],outposts:["lostcolony"]},PARENT={dams:"loot",drops:"loot",outposts:"missions"};
+const seen=(raw,map,markers)=>Object.keys(ONLY).filter(c=>markers.some(m=>m.category===c)||raw?.map===map&&raw?.seen?.includes(c));
+const listed=(srv,c,map,markers=[],before=[])=>(srv.enabled?.[c]??srv.enabled?.[PARENT[c]])!==false&&(ONLY[c]?[map||srv.map||srv.id,map?"":srv.name].some(n=>ONLY[c].includes(mapKey(n)))||before.includes(c)||markers.some(m=>m.category===c):!(NEVER[c]&&art.map(map)&&NEVER[c](art.map(map)))||markers.some(m=>m.category===c));
+function snapshotFor(srv,id){const raw=store.snapshots[srv.id]||{version:2,generatedAt:null,refreshSeconds:300,enabled:{},markers:[]};const catalog=catalogs.get(srv.id);const enabled={};for(const c of categories)enabled[c]=listed(srv,c,raw.map,raw.markers,raw.seen)||catalog?.enabled?.[c]===true;
+  const publicMarkers=raw.source==="mod"?markersNow(srv).filter(m=>enabled[m.category]):[];
   const privateMarkers=id&&Array.isArray(raw.playerMarkers?.[id])?raw.playerMarkers[id].filter(m=>enabled[m.category]):[];
   const markers=new Map();for(const m of [...publicMarkers,...(catalog?.markers||[]).filter(m=>enabled[m.category]),...privateMarkers])markers.set(`${m.category}:${m.id}`,m);
   const progress=store.players[id]?.progress?.[srv.id]?.notes||{},unlocked=new Set(store.unlocks[srv.id]?.[id]),towers=new Set(store.towers[srv.id]?.[id]);
-  return {version:2,generatedAt:raw.generatedAt,refreshSeconds:raw.refreshSeconds,enabled,markers:[...markers.values()].map(m=>m.category==="notes"?{...m,obtained:progress[m.id]===true||unlocked.has(m.noteIndex)}:m.category==="watchtowers"?{...m,obtained:towers.has(m.id)}:m).map(withIcon),resourceTypes:enabled.resources?resources.types(srv.id).map(t=>({...t,icon:art.icon({category:"resources",resourceType:t.name})})):[],resourcesScanning:resources.scanning(srv.id),spawnTypes:enabled.spawns?spawns.types(srv.id):[],spawnsScanning:spawns.scanning(srv.id),sessions:[]};
+  return {version:2,generatedAt:raw.generatedAt,refreshSeconds:raw.refreshSeconds,enabled,markers:[...markers.values()].map(({from,...m})=>m.category==="notes"?{...m,obtained:progress[m.id]===true||unlocked.has(m.noteIndex)}:m.category==="watchtowers"?{...m,obtained:towers.has(m.id)}:m).map(withIcon),resourceTypes:enabled.resources?resources.types(srv.id).map(t=>({...t,icon:art.icon({category:"resources",resourceType:t.name})})):[],resourcesScanning:resources.busy(srv.id),spawnTypes:enabled.spawns?spawns.types(srv.id):[],spawnsScanning:spawns.scanning(srv.id),itemsReady:srv.enabled?.items!==false&&loot.ready(srv.id),sessions:[]};
 }
 // In-game tracking. The game asks every few seconds (K|secret~Q|1~) and gets every requested waypoint for that server:
 //   G|<generation>~W|<player id>|<x>|<y>|<z>|<title>~...
@@ -130,11 +148,23 @@ const server=http.createServer(async(req,res)=>{try{
     if(!id||!linked(id,srv)){json(res,403,{error:"Link EOS ID to this server first"});return}
     json(res,200,{type,areas:(srv.enabled?.spawns===false?[]:spawns.areas(srv.id,type,srv.mapBounds)).map(withIcon)},req);return
   }
+  if(req.method==="GET"&&(route==="/api/items"||route==="/api/item")){
+    const srv=target(url.searchParams.get("server")),id=eos(req);
+    if(!srv){json(res,404,{error:"Unknown server"});return}
+    if(!id||!linked(id,srv)){json(res,403,{error:"Link EOS ID to this server first"});return}
+    if(route==="/api/item"){
+      const r=itemPlaces(srv,id,String(url.searchParams.get("name")||"").slice(0,120));if(!r){json(res,404,{error:"That item is not in any loot on this server"});return}
+      wantIcon(srv,r.classes[0],r.name);json(res,200,{name:r.name,other:r.other,places:r.places.map(({from,...m})=>withIcon(m))},req);return
+    }
+    const r=srv.enabled?.items===false?{total:0,items:[]}:loot.search(srv.id,String(url.searchParams.get("q")||"").slice(0,80),url.searchParams.get("type"));
+    for(const t of r.items.slice(0,30))wantIcon(srv,t.cls,t.name);
+    json(res,200,{total:r.total,items:r.items.map(({cls,...t})=>({...t,icon:art.icon({category:"items",name:t.name})}))},req);return
+  }
   if(req.method==="GET"&&route==="/api/resources"){
     const srv=target(url.searchParams.get("server")),id=eos(req),type=String(url.searchParams.get("type")||"").slice(0,80);
     if(!srv){json(res,404,{error:"Unknown server"});return}
     if(!id||!linked(id,srv)){json(res,403,{error:"Link EOS ID to this server first"});return}
-    json(res,200,{type,markers:(srv.enabled?.resources===false?[]:type?resources.markers(srv.id,type,srv.mapBounds):resources.all(srv.id,srv.mapBounds)).map(withIcon)},req);return
+    const v=srv.enabled?.resources===false?{heat:"",spots:[]}:resources.view(srv.id,type,srv.mapBounds);json(res,200,{type,heat:v.heat,spots:v.spots.map(withIcon)},req);return
   }
   if(req.method==="GET"&&route==="/api/me"){const id=eos(req);json(res,200,{linked:!!id,eosId:id});return}
   if(req.method==="POST"&&route==="/api/notes/progress"){
@@ -161,7 +191,7 @@ const server=http.createServer(async(req,res)=>{try{
     if(input.markerId===null){delete tracks[id];save();json(res,200,trackState(srv,id));return}
     if(typeof input.markerId!=="string"||input.markerId.length>200){json(res,400,{error:"Unknown location"});return}
     const type=String(input.resourceType||"").slice(0,80),b=resources.get(srv.id).bounds;
-    const creature=String(input.creature||"").slice(0,80),m=creature?(srv.enabled?.spawns===false?undefined:spawns.areas(srv.id,creature,srv.mapBounds).find(m=>m.id===input.markerId)):type?(srv.enabled?.resources===false?undefined:resources.pin(srv.id,input.markerId,type,srv.mapBounds)):snapshotFor(srv,id).markers.find(m=>m.id===input.markerId);
+    const creature=String(input.creature||"").slice(0,80),item=String(input.item||"").slice(0,120),m=item?itemPlaces(srv,id,item)?.places.find(m=>m.id===input.markerId):creature?(srv.enabled?.spawns===false?undefined:spawns.areas(srv.id,creature,srv.mapBounds).find(m=>m.id===input.markerId)):type?(srv.enabled?.resources===false?undefined:resources.view(srv.id,type,srv.mapBounds).spots.find(m=>m.id===input.markerId)):snapshotFor(srv,id).markers.find(m=>m.id===input.markerId);
     if(!m){json(res,404,{error:"That location is no longer on the map"});return}
     const here=positions.get(srv.id)?.players[id],x=Number.isFinite(m.x)?m.x:b&&b.minX+m.lon/100*(b.maxX-b.minX),y=Number.isFinite(m.y)?m.y:b&&b.minY+m.lat/100*(b.maxY-b.minY);
     if(!Number.isFinite(x)||!Number.isFinite(y)){json(res,409,{error:"This map has no scale yet, so the location cannot be tracked"});return}
@@ -173,18 +203,24 @@ const server=http.createServer(async(req,res)=>{try{
     if(!secretMatches(/^K\|([^|~]*)~/.exec(text)?.[1]||"",from)){if(from&&!warnedSecrets.has(from.id)){warnedSecrets.add(from.id);console.warn(`${from.id}: the game sent data with the wrong ServerSecret.`)}json(res,401,{error:"Server authentication failed"});return}
     if(/^K\|[^|~]*~Q\|1~?$/.test(text)){res.writeHead(200,{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"});res.end(cluster?clusterReply(cluster):trackReply(from));return}
     const drawn=/^K\|[^|~]*~I\|([A-Za-z0-9_]{3,122})\|([0-3])\|([0-9A-Fa-f ]+)~?$/.exec(text);
-    if(drawn){json(res,200,{accepted:icons.receive(itemLists(cluster?cluster.servers.map(m=>m.server):[from]),drawn[1],drawn[2],drawn[3])});return}
+    if(drawn){
+      const got=icons.receive(itemLists(cluster?cluster.servers.map(m=>m.server):[from]),drawn[1],drawn[2],drawn[3]);
+      // A finished picture is answered like a normal question, so the game can start on the next one without waiting 10 seconds.
+      if(got==="saved"){res.writeHead(200,{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"});res.end(cluster?clusterReply(cluster):trackReply(from));return}
+      json(res,200,{accepted:got});return}
     const map=/~V\|\d+\|([^|~]{1,80})/.exec(text)?.[1]||"",srv=cluster?cluster.servers.find(m=>m.keys.includes(mapKey(map)))?.server:from;
     if(!srv){if(!warnedMaps.has(`${from.id}:${map}`)&&warnedMaps.size<200){warnedMaps.add(`${from.id}:${map}`);console.warn(`${from.id}: no server in this cluster has the map "${map}". Add one to server-config.json with "cluster": "${from.id}" and "map": "${map}".`)}json(res,404,{error:"No server is set up for this map"});return}
     if(srv.devkit)srv.knownCells=Object.values(resources.source(srv.id)?.cells||{}).flatMap(c=>Object.keys(c));
     const feed=modFeed.parse(text,srv);
+    // Pieces of a resource scan come on their own (RS|1), without players or places, so they must not replace the normal data.
+    if(/^K\|[^|~]*~V\|\d+\|[^|~]*~RS\|1~/.test(text)){if(srv.enabled?.resources!==false)resources.ingest(srv.id,feed);json(res,200,{accepted:true});return}
     if(!feed.bounds&&!warnedMaps.has(srv.id)){warnedMaps.add(srv.id);console.warn(`${srv.id}: map "${feed.map}" has no mapBounds, so its locations are hidden. Add mapBounds to this server in server-config.json.`)}
     if(!linkCodes.has(srv.id))console.log(`${srv.id}: receiving data from the game (map "${feed.map}", ${feed.markers.length} locations, ${Object.keys(feed.codes).length} players).`);
     if(feed.rejected.length&&!warnedPlayers.has(srv.id)){warnedPlayers.add(srv.id);console.warn(`${srv.id}: ignored a player without an EOS ID (${feed.rejected[0]}). For DevKit testing add "devkit": true to this server in server-config.json.`)}
     if(srv.devkit)fs.writeFileSync(path.join(dataDir,`debug-${srv.id}.json`),JSON.stringify({map:feed.map,...feed.raw},null,1));
     const on=c=>srv.enabled?.[c]!==false;
-    const enabled=Object.fromEntries(categories.map(c=>[c,listed(srv,c,feed.map,feed.markers)]));
-    store.snapshots[srv.id]={version:2,source:"mod",map:feed.map,generatedAt:new Date().toISOString(),refreshSeconds:30,enabled,markers:feed.markers.filter(m=>enabled[m.category]),playerMarkers:{}};
+    const had=seen(store.snapshots[srv.id],feed.map,feed.markers),enabled=Object.fromEntries(categories.map(c=>[c,listed(srv,c,feed.map,feed.markers,had)]));
+    store.snapshots[srv.id]={version:2,source:"mod",map:feed.map,generatedAt:new Date().toISOString(),refreshSeconds:30,enabled,...(had.length?{seen:had}:{}),markers:feed.markers.filter(m=>enabled[m.category]),playerMarkers:{}};
     positions.set(srv.id,{updatedAt:Date.now(),enabled:on("playerLocation"),refreshSeconds:20,players:feed.players});
     linkCodes.set(srv.id,{updatedAt:Date.now(),codes:feed.codes});
     rosterChanged(srv,feed.codes);checkArrivals(srv,feed.players);
@@ -195,6 +231,7 @@ const server=http.createServer(async(req,res)=>{try{
     if(changed)save();
     if(on("resources"))resources.ingest(srv.id,feed);
     if(on("spawns"))spawns.ingest(srv.id,feed);
+    if(on("items")){loot.ingest(srv.id,feed.map,feed.loot,/~S\|/.test(text));if(feed.bounds)bounds.set(srv.id,feed.bounds)}
     json(res,200,{accepted:true,markers:feed.markers.length,players:Object.keys(feed.players).length});return
   }
   // Forgets this browser only. The survivor's notes and other devices stay as they are, and a new code links again.

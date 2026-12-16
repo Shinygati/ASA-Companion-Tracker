@@ -1,11 +1,11 @@
 "use strict";
-// Pictures for resources that have none in art/icons, such as modded ones. The website names one item class at a time in its answer
+// Pictures for resources and items that have none in art/icons, such as modded ones. The website names one item class at a time in its answer
 // to the game ("I|<item class>~"). The game of one online player draws that item's own icon and the mod sends it back in four strips:
 //   K|<secret>~I|<item class>|<strip 0-3>|<64 x 16 pixels, RRGGBBAA each>~
 // The finished picture gets the same edge as the other icons and is kept in icons/, next to server-config.json.
 const fs=require("node:fs"),path=require("node:path"),zlib=require("node:zlib");
 const SIZE=64,STRIP=SIZE*16*8,OUT=96,ART=80,PAD=(OUT-ART)/2;
-const CREAM=[243,239,226],DARK=[22,22,22],MAX=400;
+const CREAM=[243,239,226],DARK=[22,22,22],MAX=3000,BUSY=8000;
 function crc(buf){let c=~0;for(const b of buf){c^=b;for(let k=0;k<8;k++)c=c&1?c>>>1^0xedb88320:c>>>1}return ~c>>>0}
 function png(size,rgba){
   const chunk=(type,data)=>{const head=Buffer.from(type),n=Buffer.alloc(4),e=Buffer.alloc(4),body=Buffer.concat([head,data]);n.writeUInt32BE(data.length);e.writeUInt32BE(crc(body));return Buffer.concat([n,body,e])};
@@ -32,27 +32,29 @@ function finish(src){
   return out;
 }
 class Icons{
-  constructor(root,art,nameOf){this.dir=path.join(root,"icons");this.art=art;this.nameOf=nameOf;this.parts=new Map();this.tries=new Map();art.addFolder(this.dir)}
-  // Item classes in these resource lists whose name has no picture.
-  missing(lists){const out=new Map();for(const items of lists)for(const cls of Object.values(items||{}).flat()){const name=/^[A-Za-z0-9_]{3,120}_C$/.test(cls)&&this.nameOf(cls);if(name&&!this.art.known(name))out.set(cls,name)}return out}
+  constructor(root,art,nameOf){this.dir=path.join(root,"icons");this.art=art;this.nameOf=nameOf;this.parts=new Map();this.tries=new Map();this.busy=0;art.addFolder(this.dir)}
+  // Item classes in these lists whose name has no picture. A Map holds class -> name, for items someone looks at in the item finder.
+  missing(lists){const out=new Map();for(const items of lists)if(items instanceof Map){for(const [cls,name] of items)if(this.art.known(name))items.delete(cls);else out.set(cls,name)}else for(const cls of Object.values(items||{}).flat()){const name=/^[A-Za-z0-9_]{3,120}_C$/.test(cls)&&this.nameOf(cls);if(name&&!this.art.known(name))out.set(cls,name)}return out}
   // Asks for one at a time, and less and less often when nothing comes back (nobody is online, or the item has no icon).
+  // One picture at a time: a game that is still drawing must not get a second request.
   next(lists,now=Date.now()){
+    if(now<this.busy)return "";
     const pick=[...this.missing(lists).keys()].map(cls=>[cls,this.tries.get(cls)||{n:0,at:0}]).filter(([,t])=>now>=t.at).sort((a,b)=>a[1].n-b[1].n)[0];if(!pick)return "";
-    const [cls,t]=pick;this.tries.set(cls,{n:t.n+1,at:now+Math.min(600000,20000*2**Math.min(t.n,9))});return cls;
+    const [cls,t]=pick;this.tries.set(cls,{n:t.n+1,at:now+Math.min(600000,20000*2**Math.min(t.n,9))});this.busy=now+BUSY;return cls;
   }
-  // Someone joined: try again right away.
-  wake(){this.tries.clear()}
+  // Someone joined: try again right away, starting with the ones that were asked for least.
+  wake(){for(const t of this.tries.values())t.at=0}
   receive(lists,cls,strip,hex){
     hex=hex.replace(/ /g,""); // the game puts a space between pixels
     const name=this.missing(lists).get(cls);if(!name||!/^[0-3]$/.test(strip)||hex.length!==STRIP||!/^[0-9A-Fa-f]+$/.test(hex))return false;
     const p=this.parts.get(cls)||[];this.parts.set(cls,p);p[strip]=Buffer.from(hex,"hex");
     if(this.parts.size>8)this.parts.delete(this.parts.keys().next().value);
     if([0,1,2,3].some(i=>!p[i]))return true;
-    this.parts.delete(cls);
+    this.parts.delete(cls);this.busy=0;
     const done=finish(Buffer.concat(p));if(!done){console.warn(`The game sent an empty icon for ${name}.`);return false}
     if(this.art.folderCount()>=MAX)return false;
     fs.mkdirSync(this.dir,{recursive:true});const file=path.join(this.dir,this.art.slug(name)+".png");
-    fs.writeFileSync(file+".tmp",png(OUT,done));fs.renameSync(file+".tmp",file);this.art.add(name,file);this.tries.delete(cls);console.log(`Saved an icon for ${name}.`);return true;
+    fs.writeFileSync(file+".tmp",png(OUT,done));fs.renameSync(file+".tmp",file);this.art.add(name,file);this.tries.delete(cls);console.log(`Saved an icon for ${name}.`);return "saved";
   }
 }
 module.exports={Icons,finish,png};

@@ -18,14 +18,19 @@ function icon(m){
   switch(m.category){
     case "resources":{const s=slug(m.resourceType);return has(s,SAME[s]||first(RESOURCE,m.resourceType,"fiber"))}
     case "artifacts":return has(slug(m.name),"artifact-of-the-hunter");
+    case "dams":return "giant-beaver-dam";
+    case "drops":return "orbital-supply-drop";
     case "loot":return has(m.look||"","white-beacon");
     case "notes":return m.scope==="boss"?first(BOSS,m.noteName||""):first(NOTE,m.noteName||m.name||"","note");
     case "glitches":return "notehln-a";
     case "spawns":return "footprint";
+    case "lootspots":return has(m.look||"","white-crate");
+    case "items":return has(slug(m.name),SAME[slug(m.name)]||"fiber");
     case "nests":return "dragon-nest";
+    case "outposts":return has(m.look||"","outpost");
     case "missions":return "mission-area";
     case "terminals":return has(m.look||"","city-terminal");
-    case "watchtowers":return "watchtower";
+    case "watchtowers":return "obelisk";
     case "veins":return "element-node";
   }
   return "map-icon";

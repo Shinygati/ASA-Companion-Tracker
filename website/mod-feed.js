@@ -57,12 +57,26 @@ function crate(cls){
 }
 // Most maps end a mission class in Gamma, Beta or Alpha. Genesis missions have a fixed place and an Easy, Medium and Hard
 // class for the same spot, so those become one marker and get no difficulty. Outposts also carry a size, which is kept.
+// Lost Colony's outposts are missions in the game. These are the names the game shows for them.
+const OUTPOSTS={Industrial:"Molten Works",Ranged:"Marksman's Hold",Tame:"Breeding Pits",Training:"Gladiator's Keep"};
+function outpost(rest,level){
+  const [,kind,...more]=rest.slice(3).split("_"),attack=kind==="Attack",type=attack?more.shift():"",size=more.join(" ");
+  const name=attack?OUTPOSTS[type]||`${words(type||"")} outpost`.trim():kind==="Defend"?"Outpost Defense":kind==="ResourceCache"?"Resource Cache":`${words(kind)} outpost`;
+  return {name,detail:[attack?"Attack outpost":kind==="Defend"?"Defense outpost":"",size,level].filter(Boolean).join(", "),look:kind==="ResourceCache"?"treasure-chest":"outpost"};
+}
 const TIERS={gamma:"easy",beta:"medium",alpha:"hard"};
 function tier(short){
   const m=/_(Gamma|Beta|Alpha)$/i.exec(short);
   if(m)return {rest:short.slice(0,m.index),level:m[1][0].toUpperCase()+m[1].slice(1).toLowerCase(),...(/^Gen_/i.test(short)?{}:{difficulty:TIERS[m[1].toLowerCase()]})};
   return {rest:/Outpost_/i.test(short)?short:short.replace(/_(Easy|Medium|Hard)$/i,"")};
 }
+// Many deep sea loot crates spawn inside or below the ground, where nobody can reach them. deep-sea-crates.json lists the spots
+// players can reach, as [latitude, longitude] for each map. With "complete": true, crates elsewhere are left out and the spots
+// always show. Otherwise the list may miss some, so crates elsewhere stay on the map with a remark. Maps not listed show everything.
+const DEEP=require("./deep-sea-crates.json"),DEEP_CRATE=/OceanInstant/i,DEEP_NEAR=1.5;
+const deepList=map=>DEEP[String(map).replace(/_WP$/i,"").toLowerCase()];
+const deepSpot=(map,c)=>(deepList(map)?.spots||[]).findIndex(([lat,lon])=>Math.hypot(c.lat-lat,c.lon-lon)<=DEEP_NEAR);
+const reachable=(map,cls,c)=>!DEEP_CRATE.test(cls)||!deepList(map)?.complete||deepSpot(map,c)>=0;
 const words=s=>s.replace(/_/g," ").replace(/([a-z])([A-Z])/g,"$1 $2").replace(/\s+/g," ").trim();
 // Ragnarok, Scorched Earth, Lost Colony and The Center use one class for every obelisk, so the colour comes from where it stands (GPS from the ARK wiki).
 const OBELISKS={ragnarok:{Red:[35,85.7],Green:[57,38.2],Blue:[18.1,17.3]},scorchedearth:{Red:[71,39.2],Green:[50,74.3],Blue:[17.3,34]},thecenter:{Red:[8.3,59],Green:[34.8,15.8],Blue:[50.7,81.2]}};
@@ -83,7 +97,7 @@ function classify(path){
   // Places to transfer between servers: city terminals on Extinction, obelisk terminals on other maps.
   if(/^PrimalStructure_CityTerminal_BP/i.test(cls)){const area=/_BP_(Snow|Desert|Wasteland)$/i.exec(cls)?.[1];return {category:"terminals",name:"City Terminal",detail:area?`${area} style`:"",look:"city-terminal"}}
   if(/^(Center)?TributeTerminal_/i.test(cls)){const c=/_(Red|Green|Blue|Purple)$/i.exec(cls)?.[1];return {category:"terminals",name:/TekCave/i.test(cls)?"Tek Cave terminal":c?`${c} obelisk terminal`:"Obelisk terminal",detail:"",look:"obelisk"}}
-  if(!/^[A-Za-z0-9_]{3,120}$/.test(cls)||/(^|_)(Base|Test)$/i.test(cls))return null;
+  if(!/^[A-Za-z0-9_]{3,120}$/.test(cls)||/(^|_)(Base|Test|LootTest)$/i.test(cls))return null;
   const nest=NESTS[cls]||/^(\w{3,60}?)_?Nest$/.exec(cls)?.[1];if(nest)return {category:"nests",name:`${NESTS[cls]||words(nest)} nest`,detail:"",wild:true};
   if(/^ElementNode_/i.test(cls))return {category:"veins",name:"Element Vein",detail:words(cls.replace(/^ElementNode_/i,""))};
   if(/^MissionType_/i.test(cls)){
@@ -91,11 +105,12 @@ function classify(path){
     if(/^GlitchCounter/i.test(short))return null; // a progress counter, not a place
     if(/^DragonT_Outpost_DragonNest_/i.test(short))return {category:"nests",name:/_Trench/i.test(short)?"Trench dragon nest":"Dragon nest",detail:""};
     const {rest,level,difficulty}=tier(short),known=DT_MISSIONS.find(([prefix])=>(rest+"_").startsWith(prefix));
+    if(/^LC_Outpost_\w/i.test(rest))return {category:"outposts",...outpost(rest,level),...(difficulty?{difficulty}:{})};
     const place=known?words(rest.slice(known[0].length)):"";
     return {category:"missions",name:known?known[1]:words(rest),detail:[place,level].filter(Boolean).join(", "),...(difficulty?{difficulty}:{}),...(level||rest===short?{}:{spot:rest})};
   }
   if(/^ArtifactCrate_/i.test(cls))return {category:"artifacts",name:ARTIFACTS[cls.replace(/^ArtifactCrate_/i,"")]?`Artifact of ${ARTIFACTS[cls.replace(/^ArtifactCrate_/i,"")]}`:words(cls.replace(/^ArtifactCrate_/i,"Artifact ")),detail:""};
-  if(/Crate|Beacon|Drop|BeaverDam/i.test(cls))return {category:"loot",...crate(cls)};
+  if(/Crate|Beacon|Drop|BeaverDam/i.test(cls)){const c=crate(cls);return {category:{"giant-beaver-dam":"dams","orbital-supply-drop":"drops"}[c.look]||"loot",...c}}
   return null;
 }
 // DevKit Play sessions have no EOS ID, only a name like "Player-PIE-1". Accepted only for servers with "devkit": true.
@@ -103,7 +118,7 @@ const EOS=/^[a-fA-F0-9]{32}$/,PIE=/^[A-Za-z0-9 _.-]{1,60}-PIE-\d{1,3}$/,isPlayer
 const TOWERS={BigTrees:"Big Trees",ElectricIsland:"Electric Island",ElementalIsland:"Elemental Island",Glaciar:"Glacier",Volcano:"Volcano"};
 const SAFE=/^(?!__proto__$|constructor$|prototype$)[A-Za-z0-9_]{2,160}$/;
 function parse(text,srv){
-  const out={secret:"",map:"",version:0,players:{},codes:{},markers:[],bounds:null,unlocks:{},rejected:[],scan:"",items:{},cells:[],scanDone:false,towerUnlocks:{},spawns:[]},towers=[],towerLists=[],actors=[],players=[],notes=[],nestSpots=[];let cal="";
+  const out={secret:"",map:"",version:0,players:{},codes:{},markers:[],bounds:null,unlocks:{},rejected:[],scan:"",items:{},cells:[],scanDone:false,towerUnlocks:{},spawns:[],loot:[]},towers=[],towerLists=[],actors=[],players=[],notes=[],nestSpots=[];let cal="";
   for(const record of text.split("~")){
     const f=record.split("|");
     if(f[0]==="K")out.secret=f[1]||"";
@@ -117,6 +132,7 @@ function parse(text,srv){
     else if(f[0]==="T"&&f.length===3&&SAFE.test(f[1])&&SAFE.test(f[2]))(out.items[f[1]]||=[]).push(f[2]);
     else if(f[0]==="R"&&f.length===3&&SAFE.test(f[1])){for(const part of f[2].split(";")){const m=/^(-?\d{1,6},-?\d{1,6}):(\d{1,9})(?::(-?\d{1,9}\/-?\d{1,9}\/-?\d{1,9}))?$/.exec(part);if(m)out.cells.push([f[1],m[1],Number(m[2]),m[3]])}}
     else if(f[0]==="D")out.scanDone=true;
+    else if(/^(L|M|R2|F|X|H)$/.test(f[0])&&f.length>1)out.loot.push(f); // see loot.js
     else if(f[0]==="Y"&&/^[12]$/.test(f[1]))out.spawns.push([f[1]==="1"?"start":"done"]);
     else if(f[0]==="Z"&&f.length===3&&SAFE.test(f[1]))out.spawns.push(["list",f[1],f[2].split(",").filter(c=>SAFE.test(c)).slice(0,500)]);
     else if(f[0]==="B"&&f.length===5&&SAFE.test(f[1])){const c=location(f[2]),e={x:number(f[3],"X"),y:number(f[3],"Y")};if(c&&e.x>=0&&e.y>=0&&e.x<1e7&&e.y<1e7)out.spawns.push(["area",f[1],c,e,f[4]==="c"])}
@@ -137,15 +153,19 @@ function parse(text,srv){
     if(/^\d{6}$/.test(code))out.codes[id]=code;
     if(c)out.players[id]={...c,x:p.x,y:p.y,z:p.z};
   }
-  const seen=new Set(),eggs=actors.filter(a=>EGG.test(a[1])).map(a=>location(a[2])).filter(Boolean);
+  const deepUsed=new Set(),seen=new Set(),eggs=actors.filter(a=>EGG.test(a[1])).map(a=>location(a[2])).filter(Boolean);
   const spots=/^dragontopia/i.test(out.map)?[]:nestSpots.slice(0,3000).map(([,tag,where])=>({tag,p:location(where)})).filter(s=>s.p).map(s=>({...s,key:`nests-spot-${Math.round(s.p.x/100)}-${Math.round(s.p.y/100)}`})); // Dragontopia's nests are missions
   if(out.bounds)for(const [,path,where] of actors.slice(0,10000)){
     const found=classify(path),p=location(where),c=found&&p&&gps(p,out.bounds);if(!c)continue;
     const {spot,wild,...kind}=found;if(wild){const spotAt=spots.find(s=>near(s.p,p));if(spotAt)spotAt.used=true;kind.state=eggs.some(e=>near(e,p))?"egg":"nest";kind.key=spotAt?.key}
     const key=kind.key;delete kind.key;
     const id=key||`${kind.category}-${spot||path.split(".").pop()}-${Math.round(p.x/100)}-${Math.round(p.y/100)}`;
-    if(seen.has(id))continue;seen.add(id);if(kind.name==="Obelisk terminal")kind.name=obelisk(out.map,c);out.markers.push({id,...kind,...c,x:p.x,y:p.y,z:p.z});
+    const from=/^(missions|outposts|loot|drops|dams|artifacts)$/.test(kind.category)?(path.split(".").pop()||"").replace(/_C$/,""):"";
+    if(seen.has(id)){if(from)out.markers.find(m=>m.id===id)?.from?.push(from);continue}seen.add(id);if(from)kind.from=[from];if(DEEP_CRATE.test(path)&&deepList(out.map)){const at=deepSpot(out.map,c);if(at>=0)deepUsed.add(at);else if(deepList(out.map).complete)continue;else kind.detail="may be out of reach"}if(kind.name==="Obelisk terminal")kind.name=obelisk(out.map,c);out.markers.push({id,...kind,...c,x:p.x,y:p.y,z:p.z});
   }
+  if(out.bounds&&deepList(out.map)?.complete)deepList(out.map).spots.forEach(([lat,lon],i)=>{ // reachable spots without a crate right now
+    const b=out.bounds;if(!deepUsed.has(i))out.markers.push({id:`loot-deepspot-${i}`,category:"loot",name:"Deep sea loot crate",detail:"",look:"red-crate",state:"spot",lat,lon,x:b.minX+lon/100*(b.maxX-b.minX),y:b.minY+lat/100*(b.maxY-b.minY)});
+  });
   if(out.bounds)for(const {tag,p,key,used} of spots){ // spots without a nest right now
     const c=gps(p,out.bounds);if(used||!c||seen.has(key))continue;
     seen.add(key);out.markers.push({id:key,category:"nests",name:nestName(tag),detail:"",state:"empty",...c,x:p.x,y:p.y,z:p.z});
@@ -171,4 +191,17 @@ function parse(text,srv){
   if(towerIds.size)for(const [,id,list] of towerLists)out.towerUnlocks[id.toLowerCase()]=[...new Set(list.split(",").map(n=>towerIds.get(n)).filter(Boolean))].sort();
   return out;
 }
-module.exports={parse,classify,calibrate,calPoint};
+// How a kind of crate is called and drawn, also when none is on the map.
+const crateKind=cls=>{const k=classify(cls+"_C");return k&&/^(outposts|loot|drops|dams|artifacts)$/.test(k.category)?{name:[k.name,k.detail].filter(Boolean).join(", "),look:k.look}:{name:words(cls.replace(/^SupplyCrate_?/i,""))||"Supply crate",look:"white-crate"}};
+// Saved markers were sorted by the version that saved them. Sort crates again, so an update shows before the game sends new data.
+const resort=(markers,map)=>markers.filter(m=>{
+  const cls=m.from?.[0];if(!cls||!/^(missions|loot|drops|dams)$/.test(m.category))return true;
+  const k=classify(cls+"_C");if(k)m.category=k.category;if(k?.category==="outposts")Object.assign(m,k);return reachable(map,cls,m);
+});
+// Supply crates do not survive a restart of the game server, so without a running server they are taken off the map.
+// Deep sea spots that are always shown stay, as empty spots.
+const withoutCrates=(markers,map)=>markers.flatMap(m=>{
+  if(!/^(loot|drops)$/.test(m.category)||m.state==="spot")return [m];
+  const {from,...rest}=m;return from&&DEEP_CRATE.test(from[0])&&deepList(map)?.complete&&reachable(map,from[0],m)?[{...rest,state:"spot"}]:[];
+});
+module.exports={parse,resort,withoutCrates,reachable,crateKind,classify,calibrate,calPoint};
