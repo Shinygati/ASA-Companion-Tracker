@@ -10,6 +10,6 @@ Missions (with a difficulty filter), nests (and whether they hold an egg), eleme
 
 ## More Info
 
-- `website/README.md`: how it works, map pictures, icons and every setting
-- `website/HOSTING.md`: web hosts, Docker and Linux servers
-- `website/CREDITS.md`: where the map and icon art comes from. Keep it with the website.
+- `README-website.md`: how it works, map pictures, icons and every setting
+- `HOSTING.md`: web hosts, Docker and Linux servers
+- `CREDITS.md`: where the map and icon art comes from. Keep it with the website.

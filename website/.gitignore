@@ -4,3 +4,6 @@ resources-*.json
 GameUserSettings-*.txt
 debug-*.json
 spawns-*.json
+*.bak
+*.tmp
+/icons/

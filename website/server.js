@@ -1,6 +1,6 @@
 "use strict";
 const http=require("node:http"),fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),zlib=require("node:zlib");
-const modFeed=require("./mod-feed.js"),qr=require("./qr.js"),art=require("./art.js"),{Resources}=require("./resources.js"),{Spawns}=require("./spawns.js");
+const modFeed=require("./mod-feed.js"),qr=require("./qr.js"),art=require("./art.js"),{Resources,itemName}=require("./resources.js"),{Icons}=require("./icons.js"),{Spawns}=require("./spawns.js");
 const {load,mapKey,writePrivate}=require("./config.js");
 const root=__dirname,cfg=load(root),dataDir=cfg.dataDir;
 const ownFile=name=>path.isAbsolute(name)?name:[dataDir,root].map(d=>path.join(d,name)).find(f=>fs.existsSync(f))||path.join(dataDir,name);
@@ -13,7 +13,10 @@ store.towers||={};
 const sessions=new Map(Object.entries(store.sessions)),positions=new Map(),linkCodes=new Map(),claimFailures=new Map(),warnedMaps=new Set(),warnedPlayers=new Set(),warnedSecrets=new Set();
 const categories=["spawns","missions","nests","veins","watchtowers","terminals","loot","artifacts","notes","glitches","resources"];
 const catalogCategories=new Set(["artifacts","notes","glitches","resources"]);
-const catalogs=new Map(),resources=new Resources(dataDir),spawns=new Spawns(dataDir);
+const catalogs=new Map(),resources=new Resources(dataDir),spawns=new Spawns(dataDir),icons=new Icons(dataDir,art,itemName);
+const itemLists=servers=>servers.filter(s=>s.enabled?.resources!==false).map(s=>resources.source(s.id)?.items);
+// A player's game draws the icon, so wait until someone is online.
+const askIcon=servers=>{const cls=icons.next(itemLists(servers.filter(s=>Object.keys(linkCodes.get(s.id)?.codes||{}).length)));return cls?`I|${cls}~`:""};
 for(const srv of cfg.servers){
   if(!srv.catalogFile)continue;
   try{
@@ -58,7 +61,7 @@ function snapshotFor(srv,id){const raw=store.snapshots[srv.id]||{version:2,gener
 // The generation changes when players join or relog, so the mod knows to hand the waypoints out again.
 const rosters=new Map(),gamePolls=new Map(),scanRequests=new Map(),arrivals=new Map(),ARRIVED=2500;
 const tracksFor=srv=>store.tracks[srv.id]||={};
-function rosterChanged(srv,codes){const key=JSON.stringify(Object.entries(codes).sort()),old=rosters.get(srv.id);if(old?.key!==key)rosters.set(srv.id,{key,generation:(old?.generation||Date.now()%1e6)+1})}
+function rosterChanged(srv,codes){const key=JSON.stringify(Object.entries(codes).sort()),old=rosters.get(srv.id);if(old?.key!==key){rosters.set(srv.id,{key,generation:(old?.generation||Date.now()%1e6)+1});if(Object.keys(codes).some(id=>!old?.key.includes(id)))icons.wake()}}
 const plain=s=>String(s).normalize("NFKD").replace(/[^\x20-\x7E]/g,"").replace(/[|~]/g," ").replace(/\s+/g," ").trim().slice(0,60)||"Tracked location";
 function waypoints(srv,here){
   const now=Date.now();let out="",changed=false;
@@ -73,7 +76,7 @@ function trackReply(srv){
   // Wait for the first data, so the map is known: a different map than last time clears the saved lists, and then resources are needed too.
   if(!scanRequests.has(srv.id)&&linkCodes.has(srv.id))scanRequests.set(srv.id,newRequest(needsResources(srv)));
   if(scanRequests.has(srv.id))out+=`X|${scanRequests.get(srv.id)}~`;
-  return out;
+  return out+askIcon([srv]);
 }
 // Servers in a cluster ask with the same id, so every one gets the same answer and uses only the waypoints of its own players.
 // A player counts as being on the server that reported them last.
@@ -89,7 +92,7 @@ function clusterReply(cluster){
   const late=live.filter(s=>!scan.asked.has(s.id)&&now-scan.first.get(s.id)>SETTLE&&(needsResources(s)&&!resources.scanning(s.id)||s.enabled?.spawns!==false&&!spawns.get(s.id).live&&!spawns.scanning(s.id)));
   if(live.length&&(!scan.request||late.length&&now-scan.at>SCAN_AGAIN)){for(const s of late)scan.asked.add(s.id);scan.request=newRequest(live.some(needsResources));scan.at=now}
   if(scan.request)out+=`X|${scan.request}~`;
-  return out;
+  return out+askIcon(live);
 }
 function checkArrivals(srv,players){
   const tracks=tracksFor(srv);let changed=false;
@@ -100,7 +103,7 @@ function trackState(srv,id){
   const t=tracksFor(srv)[id],a=arrivals.get(`${srv.id}:${id}`),supported=Date.now()-(gamePolls.get(srv.id)||0)<30000;
   return {supported,tracking:t?{markerId:t.markerId,title:t.title,category:t.category,lat:t.lat,lon:t.lon,sent:!!t.sentAt}:null,arrived:a&&Date.now()-a.at<60000?a:null};
 }
-function serve(req,res){const url=new URL(req.url,"http://localhost");const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/style.css":"style.css","/chevron.svg":"chevron.svg"};const pic=/^\/art\/icons\/([a-z0-9-]+)\.webp$/.exec(url.pathname)?.[1];if(pic&&art.icons.has(pic)){res.writeHead(200,{"Content-Type":"image/webp","Cache-Control":"public, max-age=604800","X-Content-Type-Options":"nosniff"});fs.createReadStream(path.join(root,"art","icons",pic+".webp")).pipe(res);return}const name=files[url.pathname];if(!name){json(res,404,{error:"Not found"});return}const type=name.endsWith(".js")?"text/javascript":name.endsWith(".css")?"text/css":name.endsWith(".svg")?"image/svg+xml":"text/html";res.writeHead(200,{"Content-Type":type+"; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'"});fs.createReadStream(path.join(root,name)).pipe(res)}
+function serve(req,res){const url=new URL(req.url,"http://localhost");const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/style.css":"style.css","/chevron.svg":"chevron.svg"};const pic=/^\/art\/icons\/([a-z0-9-]+)\.webp$/.exec(url.pathname)?.[1];if(pic&&art.icons.has(pic)){const drawn=art.own.get(pic);res.writeHead(200,{"Content-Type":drawn?"image/png":"image/webp","Cache-Control":"public, max-age=604800","X-Content-Type-Options":"nosniff"});fs.createReadStream(drawn||path.join(root,"art","icons",pic+".webp")).pipe(res);return}const name=files[url.pathname];if(!name){json(res,404,{error:"Not found"});return}const type=name.endsWith(".js")?"text/javascript":name.endsWith(".css")?"text/css":name.endsWith(".svg")?"image/svg+xml":"text/html";res.writeHead(200,{"Content-Type":type+"; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'"});fs.createReadStream(path.join(root,name)).pipe(res)}
 const server=http.createServer(async(req,res)=>{try{
   if(req.method==="HEAD")req.method="GET";
   if(cfg.basePath){if(req.url.split("?")[0]===cfg.basePath){res.writeHead(302,{Location:cfg.basePath+"/"});res.end();return}if(req.url.startsWith(cfg.basePath+"/"))req.url=req.url.slice(cfg.basePath.length)}
@@ -169,6 +172,8 @@ const server=http.createServer(async(req,res)=>{try{
     const name=url.searchParams.get("server"),cluster=cfg.clusters.get(name),from=cluster||target(name),text=await rawBody(req);
     if(!secretMatches(/^K\|([^|~]*)~/.exec(text)?.[1]||"",from)){if(from&&!warnedSecrets.has(from.id)){warnedSecrets.add(from.id);console.warn(`${from.id}: the game sent data with the wrong ServerSecret.`)}json(res,401,{error:"Server authentication failed"});return}
     if(/^K\|[^|~]*~Q\|1~?$/.test(text)){res.writeHead(200,{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"});res.end(cluster?clusterReply(cluster):trackReply(from));return}
+    const drawn=/^K\|[^|~]*~I\|([A-Za-z0-9_]{3,122})\|([0-3])\|([0-9A-Fa-f ]+)~?$/.exec(text);
+    if(drawn){json(res,200,{accepted:icons.receive(itemLists(cluster?cluster.servers.map(m=>m.server):[from]),drawn[1],drawn[2],drawn[3])});return}
     const map=/~V\|\d+\|([^|~]{1,80})/.exec(text)?.[1]||"",srv=cluster?cluster.servers.find(m=>m.keys.includes(mapKey(map)))?.server:from;
     if(!srv){if(!warnedMaps.has(`${from.id}:${map}`)&&warnedMaps.size<200){warnedMaps.add(`${from.id}:${map}`);console.warn(`${from.id}: no server in this cluster has the map "${map}". Add one to server-config.json with "cluster": "${from.id}" and "map": "${map}".`)}json(res,404,{error:"No server is set up for this map"});return}
     if(srv.devkit)srv.knownCells=Object.values(resources.source(srv.id)?.cells||{}).flatMap(c=>Object.keys(c));

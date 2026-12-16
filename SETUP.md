@@ -61,7 +61,7 @@ Players link once for the whole cluster.
 |---|---|
 | Only testing, on the same PC as the game server | Leave `publicUrl` as `http://127.0.0.1:8787` |
 | Your home network only | `"publicUrl": "http://192.168.1.20:8787"` (that PC's own address) and add `"host": "0.0.0.0"` next to it. Allow port 8787 in the firewall. |
-| Open to all your players | A web host, VPS or Docker with an `https://` address. Follow `website/HOSTING.md`. |
+| Open to all your players | A web host, VPS or Docker with an `https://` address. Follow `HOSTING.md`. |
 
 Use `https://` for anything outside your own network, because link codes and the server secret travel over that connection.
 
@@ -112,7 +112,7 @@ Nothing leaves your PC. Because the address only works on that PC, a phone canno
 
 ## Keeping it running
 
-The website has to stay running. On Windows, leave its window open, or put a shortcut to `start-website.cmd` in the Startup folder (press Win+R and type `shell:startup`). `website/HOSTING.md` shows how to run it as a service on Linux or with Docker.
+The website has to stay running. On Windows, leave its window open, or put a shortcut to `start-website.cmd` in the Startup folder (press Win+R and type `shell:startup`). `HOSTING.md` shows how to run it as a service on Linux or with Docker.
 
 **Updating:** update the website and the mod together. Stop the website and copy the new files over the old ones. Your settings and data are not in this package, so they stay.
 
@@ -129,5 +129,5 @@ The website has to stay running. On Windows, leave its window open, or put a sho
 | "Code not found" | Stay in game and read the code from the panel again. Check that you picked the right server. |
 | Resources or creatures are missing | The game server is still scanning; big maps take a while. Check that the website and the mod are both up to date. To scan resources again, restart the game server. |
 | "Port 8787 is already in use" | Another copy is open. Close it, or add `"port": 8788` to `server-config.json` and use that port in `publicUrl`. |
-| Map locations are hidden | The game gave no usable map scale. See "Map coordinates" in `website/README.md`. |
+| Map locations are hidden | The game gave no usable map scale. See "Map coordinates" in `README-website.md`. |
 | A change does not show | Press Ctrl+F5 on the website. |

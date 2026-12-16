@@ -67,7 +67,9 @@ Select a location on the website and press **Track in game**. The game server as
 
 `"mapArt": "TheIsland"` forces one of the included pictures.
 
-`art/icons` holds the item icons. A new resource gets its own icon when a file with its name is there, such as `art/icons/my-resource.webp` for "My Resource". See [CREDITS.md](CREDITS.md) for where the art comes from.
+`art/icons` holds the item icons. Resources without one, such as modded resources, get theirs from the game automatically: after the resource scan, the website waits until a player is online, that player's game draws the item's own icon in the background, and the website keeps it in `icons/` next to `server-config.json`. Each icon is made once. Delete a file there and restart to have it made again. Until then the resource shows the fiber icon.
+
+You can also add one yourself. A resource gets its own icon when a file with its name is there, such as `art/icons/my-resource.webp` for "My Resource". See [CREDITS.md](CREDITS.md) for where the art comes from.
 
 ## Explorer notes
 
