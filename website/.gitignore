@@ -1,0 +1,6 @@
+server-config.json
+server-data.json
+resources-*.json
+GameUserSettings-*.txt
+debug-*.json
+spawns-*.json
