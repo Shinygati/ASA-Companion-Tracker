@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);
 const LAYERS=[["all","All","map-icon"],["missions","Missions","mission-area"],["outposts","Outposts","outpost"],["nests","Nests","dragon-nest"],["veins","Element veins","element-node"],["watchtowers","Watchtowers","obelisk"],["terminals","Terminals","city-terminal"],["loot","Supply crates","blue-beacon"],["drops","Orbital supply drops","orbital-supply-drop"],["dams","Beaver dams","giant-beaver-dam"],["artifacts","Artifacts","artifact-of-the-hunter"],["notes","Explorer notes","notehelena"],["glitches","Glitches","notehln-a"],["resources","Resources","metal"]];
 const LABEL={...Object.fromEntries(LAYERS),resources:"Resource",spawns:"Spawn area",lootspots:"Crate spot"};
 const memory={get(k,d){try{const v=localStorage.getItem("asa."+k);return v===null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem("asa."+k,JSON.stringify(v))}catch{}}};
-const state={servers:[],server:"",data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null,refreshSeconds:30},resource:"",heat:"",pins:[],creature:"",areas:[],item:"",itemType:"all",items:[],itemTotal:0,places:[],itemOther:[],layer:"all",tab:memory.get("tab","map"),creatureScope:"all",towers:"all",nests:"all",difficulty:"all",scope:"all",query:"",chosen:null,you:null,track:null,trackSupported:false,online:false,arrivedAt:0,busy:false};
+const state={servers:[],server:"",data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null,refreshSeconds:30},resource:"",resourceViews:{},heat:"",pins:[],view:"",youIn:"",creature:"",areas:[],item:"",itemType:"all",items:[],itemTotal:0,places:[],itemOther:[],layer:"all",tab:memory.get("tab","map"),creatureScope:"all",towers:"all",nests:"all",difficulty:"all",scope:"all",query:"",chosen:null,you:null,scanner:null,track:null,trackSupported:false,online:false,arrivedAt:0,busy:false};
 
 /* ---------- small helpers ---------- */
 function el(tag,props={},...kids){const e=document.createElement(tag);for(const [k,v] of Object.entries(props)){if(k==="class")e.className=v;else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...kids.filter(k=>k!==null&&k!==undefined));return e}
@@ -12,6 +12,28 @@ const fixed=n=>n.toFixed(1);
 async function api(path,options){const r=await fetch("api/"+path,{cache:"no-store",credentials:"same-origin",...options});const x=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(x.error||"The website did not answer. Try again."),{status:r.status});return x}
 const post=(path,data)=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
 let toastTimer;function toast(text){$("toast").textContent=text;$("toast").hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{$("toast").hidden=true},4200)}
+
+/* ---------- maps with several parts ---------- */
+// Genesis is two maps on top of each other, so the page shows one part at a time. Other maps are one part that covers GPS 0 to 100.
+const WHOLE={id:"",left:0,top:0,width:100,height:100};
+const views=()=>current()?.views||[];
+const part=()=>views().find(v=>v.id===state.view)||views()[0]||WHOLE;
+const inView=(p,v=part())=>!Number.isFinite(p.z)||(v.above===undefined||p.z>=v.above)&&(v.below===undefined||p.z<v.below);
+const partOf=p=>views().find(v=>inView(p,v))||part();
+const px=lon=>{const v=part();return 100*(lon-v.left)/v.width},py=lat=>{const v=part();return 100*(lat-v.top)/v.height};
+const onMap=p=>inView(p)&&px(p.lon)>=0&&px(p.lon)<=100&&py(p.lat)>=0&&py(p.lat)<=100;
+function setView(id,move=true){if(!views().some(v=>v.id===id)||id===part().id)return;state.view=id;showResource();picture();draw();if(move)fit()}
+// Turns to the other part when everything that was picked is there.
+function turnTo(list){if(views().length>1&&list.length&&!list.some(m=>onMap(m)))setView(partOf(list[0]).id)}
+function drawViews(){
+  const list=views(),box=$("views");box.hidden=list.length<2||!current()?.linked;if(box.hidden)return;
+  if(box.childElementCount!==list.length)box.replaceChildren(...list.map(v=>{const b=el("button",{type:"button",textContent:v.name});b.dataset.view=v.id;b.onclick=()=>setView(v.id);return b}));
+  for(const b of box.children)b.setAttribute("aria-pressed",String(b.dataset.view===part().id));
+}
+function picture(){
+  const s=current(),v=part(),show=!!s?.mapImage&&(!v.id||!!v.image);
+  $("picture").style.backgroundImage=show?`url("api/map-image?server=${encodeURIComponent(state.server)}&v=${encodeURIComponent(v.image||s.mapImage)}${v.id?`&view=${encodeURIComponent(v.id)}`:""}")`:"none";$("world").dataset.art=show?"yes":"no";
+}
 
 /* ---------- what a marker is ---------- */
 const title=m=>m.resourceType||m.noteName||m.name||LABEL[m.category];
@@ -29,11 +51,14 @@ function about(m){
   if(m.scope==="cave")parts.push("in a cave or under cover");
   return parts.join(", ");
 }
+// Greyed out: notes that were found and empty nests, but watchtowers that are still locked. Unlocked watchtowers light up.
+const dim=m=>m.category==="watchtowers"?!m.obtained:!!m.obtained||m.state==="empty"||m.state==="spot";
 function shape(m,size){const s=el("img",{class:"ico",src:`art/icons/${m.icon||"map-icon"}.webp`,alt:"",draggable:false});
   if(m.icon==="obelisk"){s.classList.add("beacon");const c=/^(red|green|blue|purple|tek)\b/i.exec(m.name||"")?.[1].toLowerCase();if(c&&m.category==="terminals")s.dataset.beam=c}
   if(size)s.style.setProperty("--size",size+"px");return s}
 function away(m){
   if(!state.you)return null;
+  if(views().length>1&&partOf(m)!==partOf(state.you))return {d:1000+Math.hypot(m.lon-state.you.lon,m.lat-state.you.lat),text:`On the other map: ${partOf(m).name}`};
   if(m.category==="spawns"&&state.you.lon>=m.left&&state.you.lon<=m.left+m.width&&state.you.lat>=m.top&&state.you.lat<=m.top+m.height)return {d:0,text:"You are inside it"};
   const dx=m.lon-state.you.lon,dy=m.lat-state.you.lat,d=Math.hypot(dx,dy);if(d<.3)return {d,text:"You are here"};
   const way=["east","south-east","south","south-west","west","north-west","north","north-east"][Math.round(((Math.atan2(dy,dx)*180/Math.PI+360)%360)/45)%8];
@@ -44,11 +69,13 @@ function away(m){
 const wildTab=()=>state.tab==="creatures"&&!!state.data.enabled.spawns;
 const itemTab=()=>state.tab==="items"&&!!state.data.itemsReady;
 const resTab=()=>!listTab()&&state.layer==="resources";
-const listTab=()=>wildTab()||itemTab();
+const scanTab=()=>state.tab==="scanner"&&state.data.enabled.resources===true;
+const listTab=()=>wildTab()||itemTab()||scanTab();
 const shows=c=>!listTab()&&(state.layer==="all"||state.layer===c);
 function visible(){
   if(wildTab())return state.areas;
   if(itemTab())return state.places;
+  if(scanTab())return [];
   const q=state.query.toLowerCase();
   if(resTab())return state.pins;
   return state.data.markers.filter(m=>state.data.enabled[m.category]&&shows(m.category)).filter(m=>{
@@ -75,8 +102,8 @@ function drawLayers(){
     return b;
   }));
   $("layers").scrollLeft=slid;
-  const wild=listTab(),beasts=wildTab(),items=itemTab();$("tabs").hidden=!state.data.enabled.spawns&&!state.data.itemsReady;$("tabs").children[1].hidden=!state.data.enabled.spawns;$("tabs").children[2].hidden=!state.data.itemsReady;$("layers").hidden=wild;$("itemField").hidden=!items;const mods=(state.data.spawnTypes||[]).some(t=>t.mod);if(!mods)state.creatureScope=$("creatureScope").value="all";$("creatureField").hidden=!beasts||!mods;
-  for(const b of $("tabs").children)b.setAttribute("aria-pressed",String(b.dataset.tab===(items?"items":beasts?"creatures":"map")));
+  const wild=listTab(),beasts=wildTab(),items=itemTab();const scans=state.data.enabled.resources===true;$("tabs").hidden=!state.data.enabled.spawns&&!state.data.itemsReady&&!scans;$("tabs").children[3].hidden=!scans;$("search").closest("label").hidden=scanTab();$("tabs").children[1].hidden=!state.data.enabled.spawns;$("tabs").children[2].hidden=!state.data.itemsReady;$("layers").hidden=wild;$("itemField").hidden=!items;const mods=(state.data.spawnTypes||[]).some(t=>t.mod);if(!mods)state.creatureScope=$("creatureScope").value="all";$("creatureField").hidden=!beasts||!mods;
+  for(const b of $("tabs").children)b.setAttribute("aria-pressed",String(b.dataset.tab===(items?"items":beasts?"creatures":scanTab()?"scanner":"map")));
   $("search").placeholder=$("searchLabel").textContent=items?"Search items, such as rex saddle":beasts?"Search creatures":resTab()?"Search resources":"Search locations";
   drawDifficulty();
   $("nestField").hidden=wild||state.layer!=="nests"||!state.data.markers.some(m=>m.category==="nests"&&m.state);
@@ -93,28 +120,43 @@ function drawDifficulty(){
   $("difficulty").replaceChildren(el("option",{value:"all",textContent:"All difficulties"}),...options.map(([value,textContent])=>el("option",{value,textContent})));
   $("difficulty").value=state.difficulty;
 }
+// The place the game server is scanning for resources right now. It has its own element, so it glides from place to place.
+function drawScanner(){
+  const s=state.scanner,box=$("scanner"),show=!!s&&!!current()?.linked&&scanTab();box.hidden=!show||px(s.lon)<0||px(s.lon)>100||py(s.lat)<0||py(s.lat)>100;if(box.hidden)return;
+  Object.assign(box.style,{left:px(s.lon)+"%",top:py(s.lat)+"%",width:100*s.size/part().width+"%",height:100*s.size/part().height+"%"});box.classList.toggle("paused",s.paused);box.dataset.edge=px(s.lon)<15?"left":px(s.lon)>85?"right":"";
+  $("scannerText").textContent=s.paused?`Scan paused at ${s.percent}%`:`Scanning ${s.percent}%`;
+}
+function drawScanPanel(){
+  const s=state.scanner,n=(state.data.resourceTypes||[]).length,rows=[],row=(name,value)=>rows.push(el("dt",{textContent:name}),el("dd",{textContent:value}));
+  $("list").dataset.kind="scanner";$("count").textContent=!current()?.linked?"":s?s.paused?"Paused while players are online":"Scanning the map for resources":"No scan is running";
+  $("handleText").textContent=document.body.dataset.sheet==="open"?"Show map":s?`Scan ${s.paused?"paused at ":""}${s.percent}%`:"No scan is running";
+  if(!current()?.linked){$("list").replaceChildren();return}
+  if(s)row("Position",`${fixed(s.lat)}, ${fixed(s.lon)}`);row(s?"Resources so far":"Resources found",String(n));
+  const bar=el("progress",{max:100,value:s?.percent||0});bar.setAttribute("aria-label","Map scanned");
+  $("list").replaceChildren(el("div",{class:`scanPanel${s?.paused?" paused":""}`},...(s?[el("b",{textContent:`${s.percent}%`}),bar]:[]),el("dl",{},...rows),el("p",{textContent:s?.paused?"It goes on when the server is empty again.":s?"The square on the map is the area being scanned now.":"The game server scans the map once after each start, while nobody is online."})));
+}
 function draw(){
-  drawLayers();
-  const list=visible(),frag=document.createDocumentFragment(),zones=document.createDocumentFragment(),spots=new Map();
-  for(const m of list){
+  drawLayers();drawViews();drawScanner();
+  const list=visible(),shown=list.filter(onMap),frag=document.createDocumentFragment(),zones=document.createDocumentFragment(),spots=new Map();
+  for(const m of shown){
     if(m.category==="spawns"){
       const z=el("button",{class:`zone${m.scope==="cave"?" cave":""}${state.track?.markerId===m.id?" tracked":""}`,type:"button",title:`${m.name} spawn area`});
       z.setAttribute("aria-label",`${m.name} spawn area, latitude ${fixed(m.lat)}, longitude ${fixed(m.lon)}`);if(state.chosen===m.id)z.setAttribute("aria-current","true");
-      Object.assign(z.style,{left:m.left+m.width/2+"%",top:m.top+m.height/2+"%",width:m.width+"%",height:m.height+"%"});z.dataset.id=m.id;zones.append(z);continue;
+      Object.assign(z.style,{left:px(m.left+m.width/2)+"%",top:py(m.top+m.height/2)+"%",width:100*m.width/part().width+"%",height:100*m.height/part().height+"%"});z.dataset.id=m.id;zones.append(z);continue;
     }
     const size=m.category==="resources"?26:m.category==="notes"?32:m.icon==="obelisk"?42:36,spot=`${m.lat},${m.lon}`,nth=spots.get(spot)||0;spots.set(spot,nth+1);
-    const b=el("button",{class:`pin${m.obtained||m.state==="empty"||m.state==="spot"?" found":""}${state.track?.markerId===m.id?" tracked":""}`,type:"button",title:title(m)},shape(m,size));
+    const b=el("button",{class:`pin${dim(m)?" found":""}${state.track?.markerId===m.id?" tracked":""}`,type:"button",title:title(m)},shape(m,size));
     b.setAttribute("aria-label",`${title(m)}, latitude ${fixed(m.lat)}, longitude ${fixed(m.lon)}`);
     if(state.chosen===m.id)b.setAttribute("aria-current","true");
-    b.style.left=m.lon+"%";b.style.top=m.lat+"%";if(nth)b.style.marginLeft=nth*16+"px"; // side by side when one node gives several things
+    b.style.left=px(m.lon)+"%";b.style.top=py(m.lat)+"%";if(nth)b.style.marginLeft=nth*16+"px"; // side by side when one node gives several things
     b.dataset.id=m.id;frag.append(b);
   }
   if(resTab()&&heatMap())zones.append(heatMap());
   $("pins").replaceChildren(frag);$("areas").replaceChildren(zones);
   drawList(list);drawOverlay();drawCard();
   const linked=current()?.linked;
-  $("empty").hidden=!linked||list.length>0||!!state.you&&!listTab()&&!resTab()&&(state.layer==="all"||state.data.markers.some(m=>m.category===state.layer));
-  $("empty").textContent=itemTab()?itemMessage():wildTab()?wildMessage():resTab()?resourceMessage():state.query&&state.layer==="all"&&resourceRows().length?`"${state.query}" matches a resource. Open Resources to see where it is.`:state.query?`Nothing matches "${state.query}".`:(state.layer==="loot"||state.layer==="drops")&&state.data.generatedAt&&Date.now()-Date.parse(state.data.generatedAt)>90000?`The game server is offline. ${state.layer==="drops"?"Orbital supply drops":"Supply crates"} show again when it is running.`:!state.data.generatedAt?"Waiting for the game server to send its map.":state.layer!=="all"&&!state.data.markers.some(m=>m.category===state.layer)?`No ${(LABEL[state.layer]||"locations").toLowerCase()} from the game server yet. This page updates by itself.`:"Nothing to show. Choose another category.";
+  $("empty").hidden=!linked||scanTab()||list.length>0||!state.data.generatedAt&&!!current().mapImage&&!listTab()&&!resTab()&&state.layer==="all"&&!state.query||!!state.you&&!listTab()&&!resTab()&&(state.layer==="all"||state.data.markers.some(m=>m.category===state.layer));
+  $("empty").textContent=itemTab()?itemMessage():wildTab()?wildMessage():resTab()?resourceMessage():state.query&&state.layer==="all"&&resourceRows().length?`"${state.query}" matches a resource. Open Resources to see where it is.`:state.query?`Nothing matches "${state.query}".`:(state.layer==="loot"||state.layer==="drops")&&state.data.generatedAt&&Date.now()-Date.parse(state.data.generatedAt)>90000?`The game server is offline. ${state.layer==="drops"?"Orbital supply drops":"Supply crates"} show again when it is running.`:!state.data.generatedAt?"Waiting for the game server to send its locations.":state.layer!=="all"&&!state.data.markers.some(m=>m.category===state.layer)?`No ${(LABEL[state.layer]||"locations").toLowerCase()} from the game server yet. This page updates by itself.`:"Nothing to show. Choose another category.";
 }
 // The heat map arrives as 128 x 128 strengths and is drawn once as one small picture that the browser stretches over the map.
 let heatDone=null;
@@ -136,7 +178,7 @@ function resourceMessage(){
 let resourceKey="";
 function drawResources(){
   const rows=resourceRows(),key=JSON.stringify([rows.map(t=>t.name+t.icon),state.resource,state.server,state.pins.length]);
-  $("count").textContent=!current()?.linked?"":`${rows.length} resource${rows.length===1?"":"s"} ${state.data.resourcesScanning?"so far, the game is still scanning and adds more as it goes":"on this map"}`;
+  $("count").textContent=!current()?.linked?"":`${rows.length} resource${rows.length===1?"":"s"} ${state.data.resourcesScanning?`so far, the game is still scanning${state.data.resourcesPercent===null||state.data.resourcesPercent===undefined?"":` (${state.data.resourcesPercent}% of the map)`} and adds more as it goes`:"on this map"}`;
   $("handleText").textContent=document.body.dataset.sheet==="open"?"Show map":state.resource||"Choose a resource";
   if(key===resourceKey&&$("list").dataset.kind==="resources")return;
   resourceKey=key;const top=$("list").dataset.kind==="resources"?$("list").scrollTop:0;$("list").dataset.kind="resources";
@@ -147,10 +189,10 @@ function drawResources(){
   $("list").scrollTop=top;
 }
 async function pickResource(name){
-  state.resource=name===state.resource?"":name;state.heat="";state.pins=[];state.chosen=state.chosenMarker=null;draw();
+  state.resource=name===state.resource?"":name;state.resourceViews={};showResource();state.chosen=state.chosenMarker=null;draw();
   try{await loadResource()}catch(e){toast(e.message)}
   if(narrow()&&state.resource)sheet(false);
-  draw();if(state.pins.length)fit();
+  turnTo(Object.values(state.resourceViews).flatMap(v=>v.spots));draw();if(state.pins.length)fit();
 }
 const here=name=>(state.data.spawnTypes||[]).find(t=>t.name===name);
 const areaCount=n=>`${n} area${n===1?"":"s"}`;
@@ -216,7 +258,7 @@ async function pickItem(name){
   state.item=name===state.item?"":name;state.places=[];state.itemOther=[];state.chosen=state.chosenMarker=null;draw();
   try{await loadPlaces()}catch(e){toast(e.message)}
   if(narrow()&&state.places.length)sheet(false);
-  draw();if(state.places.length)fit();
+  turnTo(state.places);draw();if(state.places.length)fit();
 }
 let itemTimer;function searchItems(){clearTimeout(itemTimer);itemTimer=setTimeout(async()=>{try{await loadItems();draw();$("list").scrollTop=0}catch(e){toast(e.message)}},200)}
 function setTab(tab){
@@ -225,6 +267,7 @@ function setTab(tab){
 function drawList(list){
   if(wildTab()){drawCreatures();return}
   if(itemTab()){drawItems();return}
+  if(scanTab()){drawScanPanel();return}
   if(resTab()){drawResources();return}
   $("list").dataset.kind="places";
   const rows=list.map(m=>({m,a:away(m)}));
@@ -234,18 +277,19 @@ function drawList(list){
   $("handleText").textContent=document.body.dataset.sheet==="open"?"Show map":`Show ${rows.length} location${rows.length===1?"":"s"}`;
   const top=$("list").scrollTop;
   $("list").replaceChildren(...shown.map(({m,a})=>{
-    const b=el("button",{class:`row${m.obtained||m.state==="empty"||m.state==="spot"?" found":""}`,type:"button"},shape(m),el("b",{textContent:title(m)}),el("span",{class:"gps",textContent:`${fixed(m.lat)}, ${fixed(m.lon)}`}),el("small",{textContent:[m.obtained&&m.category==="notes"?"Found":about(m),a?.text].filter(Boolean).join(", ")}));
+    const b=el("button",{class:`row${dim(m)?" found":""}`,type:"button"},shape(m),el("b",{textContent:title(m)}),el("span",{class:"gps",textContent:`${fixed(m.lat)}, ${fixed(m.lon)}`}),el("small",{textContent:[m.obtained&&m.category==="notes"?"Found":about(m),a?.text||(views().length>1&&!inView(m)?partOf(m).name:"")].filter(Boolean).join(", ")}));
     b.dataset.id=m.id;if(state.chosen===m.id)b.setAttribute("aria-current","true");return b;
   }));
   $("list").scrollTop=top;
 }
 function drawOverlay(){
   const o=$("overlay"),t=state.track,line=$("routeLine");o.replaceChildren();
-  if(t&&!document.querySelector(".pin.tracked,.zone.tracked")){const e=el("div",{class:"target"});e.style.left=t.lon+"%";e.style.top=t.lat+"%";o.append(e)}
-  if(state.you){const e=el("div",{class:"you"},el("span",{textContent:"You"}));e.style.left=state.you.lon+"%";e.style.top=state.you.lat+"%";o.append(e)}
+  const you=state.you&&onMap(state.you);
+  if(t&&onMap(t)&&!document.querySelector(".pin.tracked,.zone.tracked")){const e=el("div",{class:"target"});e.style.left=px(t.lon)+"%";e.style.top=py(t.lat)+"%";o.append(e)}
+  if(you){const e=el("div",{class:"you"},el("span",{textContent:"You"}));e.style.left=px(state.you.lon)+"%";e.style.top=py(state.you.lat)+"%";o.append(e)}
   $("findMe").hidden=!state.you;
-  $("route").style.display=t&&state.you?"":"none";
-  if(t&&state.you)for(const [k,v] of Object.entries({x1:state.you.lon,y1:state.you.lat,x2:t.lon,y2:t.lat}))line.setAttribute(k,v);
+  $("route").style.display=t&&you&&onMap(t)?"":"none";
+  if(t&&you)for(const [k,v] of Object.entries({x1:px(state.you.lon),y1:py(state.you.lat),x2:px(t.lon),y2:py(t.lat)}))line.setAttribute(k,v);
   $("tracking").hidden=!t;
   if(t){$("trackingTitle").textContent=t.title;$("trackingInfo").textContent=!t.sent?(state.online?"Sending to the game":"Waiting for you to be in game"):away(t)?.text||"Shown in game"}
 }
@@ -299,18 +343,19 @@ function layout(){
   view.x=clamp(view.x,size,a.w);view.y=clamp(view.y,size,h);
   const w=$("world");w.style.width=w.style.height=size+"px";w.style.transform=`translate(${view.x}px,${view.y}px)`;
   w.style.setProperty("--k",Math.min(1,Math.max(.62,size/900)).toFixed(2));
-  const step=[10,5,2,1,.5].find(s=>size*s/100<150)||.5,fine=size*step/100<46?step*2:step;
-  $("grid").style.backgroundSize=`${fine}% ${fine}%`;
-  const ticks=(pos,room,axis)=>{const out=[];for(let g=fine;g<100;g+=fine){const p=pos+size*g/100;if(p<30||p>room-14)continue;const s=el("span",{textContent:Number(g.toFixed(1))});s.style[axis]=p+"px";out.push(s)}return out};
-  $("rulerX").replaceChildren(...ticks(view.x,a.w,"left"));$("rulerY").replaceChildren(...ticks(view.y,a.h,"top"));
+  const v=part(),per=size/v.width,step=[10,5,2,1,.5].find(s=>per*s<150)||.5,fine=per*step<46?step*2:step,off=from=>-(((from%fine)+fine)%fine)*per+"px";
+  $("grid").style.backgroundSize=`${fine*per}px ${fine*per}px`;$("grid").style.backgroundPosition=`${off(v.left)} ${off(v.top)}`;
+  const ticks=(pos,room,axis,from,span)=>{const out=[];for(let g=(Math.floor(from/fine+1e-9)+1)*fine;g<from+span-1e-9;g+=fine){const p=pos+(g-from)*size/span;if(p<30||p>room-14)continue;const s=el("span",{textContent:Number(g.toFixed(1))});s.style[axis]=p+"px";out.push(s)}return out};
+  $("rulerX").replaceChildren(...ticks(view.x,a.w,"left",v.left,v.width));$("rulerY").replaceChildren(...ticks(view.y,a.h,"top",v.top,v.height));
 }
 function fit(){const a=area();view.base=Math.max(220,Math.min(a.w-(narrow()?16:60),a.h-a.bottom-(narrow()?40:60)));view.scale=1;view.x=view.y=0;layout();if(narrow())view.y=Math.max(view.y,24),$("world").style.transform=`translate(${view.x}px,${view.y}px)`}
 function zoom(factor,cx,cy){const a=area(),next=Math.min(14,Math.max(1,view.scale*factor)),k=next/view.scale;cx??=a.w/2;cy??=(a.h-a.bottom)/2;view.x=cx-(cx-view.x)*k;view.y=cy-(cy-view.y)*k;view.scale=next;layout()}
 function showAreas(list){ // the whole map, or closer when every area is in one part of it
+  turnTo(list);list=list.filter(onMap);if(!list.length){fit();return}
   const x1=Math.min(...list.map(m=>m.left)),x2=Math.max(...list.map(m=>m.left+m.width)),y1=Math.min(...list.map(m=>m.top)),y2=Math.max(...list.map(m=>m.top+m.height));
-  fit();const k=Math.min(5,75/Math.max(x2-x1,y2-y1,1));if(k>1.3){view.scale=k;goTo({lon:(x1+x2)/2,lat:(y1+y2)/2},k)}
+  fit();const v=part(),k=Math.min(5,75/Math.max(100*(x2-x1)/v.width,100*(y2-y1)/v.height,1));if(k>1.3){view.scale=k;goTo({lon:(x1+x2)/2,lat:(y1+y2)/2},k)}
 }
-function goTo(p,min=2.5){const a=area();view.scale=Math.max(view.scale,min);const s=view.base*view.scale;view.x=a.w/2-s*p.lon/100;view.y=(a.h-a.bottom)/2-s*p.lat/100;layout()}
+function goTo(p,min=2.5){if(views().length>1&&!inView(p))setView(partOf(p).id,false);const a=area();view.scale=Math.max(view.scale,min);const s=view.base*view.scale;view.x=a.w/2-s*px(p.lon)/100;view.y=(a.h-a.bottom)/2-s*py(p.lat)/100;layout()}
 {
   const map=$("map"),touches=new Map();let moved=0,pinch=0;
   map.addEventListener("pointerdown",e=>{if(e.button)return;touches.set(e.pointerId,[e.clientX,e.clientY]);moved=0;pinch=0});
@@ -347,18 +392,20 @@ function gate(){
   if(open)$("gateTitle").textContent=`Link your survivor to ${s.name}`;
 }
 async function loadServers(){
-  const x=await api("servers");state.servers=x.servers;
+  const x=await api("servers"),was=JSON.stringify(views());state.servers=x.servers;
   if(!current()){const saved=memory.get("server","");state.server=(state.servers.find(s=>s.id===saved)||state.servers.find(s=>s.linked)||state.servers[0])?.id||""}
   $("server").replaceChildren(...state.servers.map(s=>el("option",{value:s.id,textContent:s.linked?s.name:`${s.name} (not linked)`})));$("server").value=state.server;
-  $("picture").style.backgroundImage=current()?.mapImage?`url("api/map-image?server=${encodeURIComponent(state.server)}&v=${encodeURIComponent(current().mapImage)}")`:"none";$("world").dataset.art=current()?.mapImage?"yes":"no";gate();
+  picture();gate();if(was!==JSON.stringify(views()))fit(); // the part of the map on screen has other edges now
 }
 async function loadMap(){
   if(!current()?.linked)return;const server=state.server,x=await api(`snapshot?server=${encodeURIComponent(server)}`);if(server!==state.server)return;
-  state.data=x;if(state.resource&&!x.resourceTypes.some(t=>t.name===state.resource)){state.resource="";state.heat="";state.pins=[]}
+  state.data=x;if(state.resource&&!x.resourceTypes.some(t=>t.name===state.resource)){state.resource="";state.resourceViews={};showResource()}
 }
+// The areas of the chosen resource, for the part of the map on screen.
+function showResource(){const v=state.resourceViews[part().id||"all"]||state.resourceViews.all;state.heat=v?.heat||"";state.pins=v?.spots||[]}
 async function loadResource(){
-  const server=state.server,type=state.resource;if(!current()?.linked||!type){state.heat="";state.pins=[];return}
-  const x=await api(`resources?server=${encodeURIComponent(server)}&type=${encodeURIComponent(type)}`);if(server===state.server&&type===state.resource){state.heat=x.heat;state.pins=x.spots}
+  const server=state.server,type=state.resource;if(!current()?.linked||!type){state.resourceViews={};showResource();return}
+  const x=await api(`resources?server=${encodeURIComponent(server)}&type=${encodeURIComponent(type)}`);if(server===state.server&&type===state.resource){state.resourceViews=x.views||{all:x};showResource()}
 }
 async function loadAreas(){
   const server=state.server,type=state.creature;if(!current()?.linked||!type){state.areas=[];return}
@@ -366,7 +413,10 @@ async function loadAreas(){
 }
 async function loadYou(){
   if(!current()?.linked)return;const server=state.server,x=await api(`position?server=${encodeURIComponent(server)}`);if(server!==state.server)return;
-  state.you=x.enabled&&x.position?x.position:null;state.online=!!x.enabled;apply(x);
+  state.you=x.enabled&&x.position?x.position:null;
+  // Follows the player to the part they are in, but leaves the page alone when they pick another one themselves.
+  if(state.you&&views().length>1){const at=partOf(state.you).id;if(at!==state.youIn){state.youIn=at;setView(at)}}
+state.scanner=x.scanner||null;state.online=!!x.enabled;apply(x);
 }
 function setStatus(kind,text){$("status").dataset.state=kind;$("statusText").textContent=text}
 function showStatus(){
@@ -390,17 +440,17 @@ async function refresh(force=false){
     if(force===true||now>=nextMap){await loadMap();const scan=state.data.resourceTypes.map(t=>t.name+t.count).join();if(force===true||scan!==state.scan){await loadResource();state.scan=scan}const wild=(state.data.spawnTypes||[]).map(t=>t.name+t.count).join();if(force===true||wild!==state.wild){await loadAreas();state.wild=wild}if(itemTab()){await loadItems();await loadPlaces()}nextMap=now+(waiting()?8000:30000)}
     await loadYou();showStatus();draw();
   }catch(e){if(e.status===403){nextServers=0;state.data.markers=[]}else setStatus("down","Website not reachable")}
-  running=false;schedule(Date.now()<quick||state.track&&!state.track.sent?3000:10000);
+  running=false;schedule(Date.now()<quick||state.track&&!state.track.sent?3000:state.scanner&&!state.scanner.paused?4000:10000);
 }
 
-$("server").onchange=async()=>{state.server=$("server").value;memory.set("server",state.server);Object.assign(state,{data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null},resource:"",heat:"",pins:[],creature:"",areas:[],item:"",items:[],itemTotal:0,places:[],itemOther:[],chosen:null,chosenMarker:null,you:null,track:null});gate();draw();fit();refresh(true)};
+$("server").onchange=async()=>{state.server=$("server").value;memory.set("server",state.server);Object.assign(state,{data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null},resource:"",resourceViews:{},heat:"",pins:[],view:"",youIn:"",creature:"",areas:[],item:"",items:[],itemTotal:0,places:[],itemOther:[],chosen:null,chosenMarker:null,you:null,scanner:null,track:null});gate();draw();fit();refresh(true)};
 $("gateForm").onsubmit=async e=>{e.preventDefault();$("claim").disabled=true;$("gateMessage").textContent="";
   try{const r=await post("link/claim",{server:state.server,code:$("code").value.trim()});$("code").value="";if(r.server&&r.server!==state.server){await refresh(true);$("server").value=r.server;$("server").onchange()}toast("Survivor linked");await refresh(true);fit()}catch(err){$("gateMessage").textContent=err.message}
   $("claim").disabled=false};
 $("unlink").onclick=()=>{$("unlinkMessage").textContent="";$("unlinkBox").showModal()};
 $("unlinkNo").onclick=()=>$("unlinkBox").close();
 $("unlinkYes").onclick=async()=>{$("unlinkYes").disabled=true;
-  try{await post("link/unlink",{});Object.assign(state,{data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null},resource:"",heat:"",pins:[],creature:"",areas:[],item:"",items:[],itemTotal:0,places:[],itemOther:[],chosen:null,chosenMarker:null,you:null,track:null,arrivedAt:0});$("unlinkBox").close();toast("Unlinked");draw();await refresh(true)}
+  try{await post("link/unlink",{});Object.assign(state,{data:{enabled:{},markers:[],resourceTypes:[],generatedAt:null},resource:"",resourceViews:{},heat:"",pins:[],view:"",youIn:"",creature:"",areas:[],item:"",items:[],itemTotal:0,places:[],itemOther:[],chosen:null,chosenMarker:null,you:null,scanner:null,track:null,arrivedAt:0});$("unlinkBox").close();toast("Unlinked");draw();await refresh(true)}
   catch(e){$("unlinkMessage").textContent=e.message}
   $("unlinkYes").disabled=false};
 $("code").oninput=e=>{e.target.value=e.target.value.replace(/\D/g,"")};

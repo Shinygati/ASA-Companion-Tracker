@@ -96,7 +96,7 @@ If you change `publicUrl` later, start the website again and paste the new text:
 
 To use another account or start over, press **Unlink** on the website and enter the new code.
 
-The first data arrives within about 30 seconds. Watchtowers, terminals and creature spawn areas follow soon after. Resources are scanned once for each server start, beginning after 60 seconds, and the website keeps the list. The scan runs at full speed while nobody is connected, which can make the server lag briefly, and slower when players are online. Update the mod and the website together: an older website cannot read the newer mod's resource scan.
+The first data arrives within about 30 seconds. Watchtowers, terminals and creature spawn areas follow soon after. Maps that come with a finished resource list (every official map) need no resource scan. On other maps the resources are scanned once, beginning after 60 seconds, and the website keeps the list. The scan runs at full speed while nobody is connected, which can make the server lag briefly, and slower when players are online. Update the mod and the website together: an older website cannot read the newer mod's resource scan.
 
 ## Singleplayer on PC
 
@@ -127,7 +127,7 @@ The website has to stay running. On Windows, leave its window open, or put a sho
 | In game it says the website is not configured | The `[CompanionTracker]` text is missing, or was pasted while the server was running. Stop the server, paste it again and start it. |
 | "The website is not receiving data from this server yet" | Wait 30 seconds. If it stays, check that the website is running, that the game server can open `WebsiteURL`, and that `ServerID` and `ServerSecret` match `server-config.json`. |
 | "Code not found" | Stay in game and read the code from the panel again. Check that you picked the right server. |
-| Resources or creatures are missing | The game server is still scanning; big maps take a while. Check that the website and the mod are both up to date. To scan resources again, restart the game server. |
+| Resources or creatures are missing | The game server is still scanning. Resources are only searched over the whole map while nobody is connected, and big maps take a long time; the website shows the percentage. Check that the website and the mod are both up to date. To scan resources again, add `"resourceScan": "always"` to that server in `server-config.json`, then restart the website and the game server. |
 | "Port 8787 is already in use" | Another copy is open. Close it, or add `"port": 8788` to `server-config.json` and use that port in `publicUrl`. |
 | Map locations are hidden | The game gave no usable map scale. See "Map coordinates" in `README-website.md`. |
 | A change does not show | Press Ctrl+F5 on the website. |

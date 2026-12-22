@@ -44,13 +44,13 @@ class Spawns{
     for(const c of Object.values(live.lists).flat())if(!isBase(c))mods.add(creatureName(c));
     return [...out].map(([name,count])=>({name,count,...(mods.has(name)?{mod:true}:{})})).sort((a,b)=>a.name.localeCompare(b.name));
   }
-  areas(id,type,bounds){
+  areas(id,type,bounds,area){ // area = what the page shows, when that is more than the GPS square
     const d=this.get(id),b=bounds||d.bounds;if(!d.live||!b||!type)return [];
     type=this.types(id).find(t=>t.name.toLowerCase()===type.toLowerCase())?.name;if(!type)return [];
-    const lists=this.listsFor(d.live,type),seen=new Map(),lon=x=>100*(x-b.minX)/(b.maxX-b.minX),lat=y=>100*(y-b.minY)/(b.maxY-b.minY),r=v=>Math.round(v*100)/100,clip=v=>Math.min(100,Math.max(0,v));
+    const lists=this.listsFor(d.live,type),seen=new Map(),lon=x=>100*(x-b.minX)/(b.maxX-b.minX),lat=y=>100*(y-b.minY)/(b.maxY-b.minY),r=v=>Math.round(v*100)/100,clip=(v,lo,hi)=>Math.min(hi,Math.max(lo,v)),edge=area?[lon(area.minX),lon(area.maxX),lat(area.minY),lat(area.maxY)]:[0,100,0,100];
     for(const [list,x,y,z,ex,ey,cave] of d.live.areas){
       if(!lists.has(list))continue;
-      const x1=clip(lon(x-ex)),x2=clip(lon(x+ex)),y1=clip(lat(y-ey)),y2=clip(lat(y+ey));if(x2<=x1||y2<=y1)continue;
+      const x1=clip(lon(x-ex),edge[0],edge[1]),x2=clip(lon(x+ex),edge[0],edge[1]),y1=clip(lat(y-ey),edge[2],edge[3]),y2=clip(lat(y+ey),edge[2],edge[3]);if(x2<=x1||y2<=y1)continue;
       const key=`${x},${y},${ex},${ey}`;if(seen.has(key))continue;
       seen.set(key,{id:`spawns-${type}-${key}`,category:"spawns",name:type,lat:r((y1+y2)/2),lon:r((x1+x2)/2),left:r(x1),top:r(y1),width:r(x2-x1),height:r(y2-y1),...(cave?{scope:"cave"}:{}),x,y,z});
     }

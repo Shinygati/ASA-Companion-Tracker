@@ -24,11 +24,11 @@ The mod samples the game's own GPS calculation and the website works out the sca
 
 ## Watchtowers
 
-On maps that have them (Dragontopia), the mod lists every watchtower and checks which ones each online player has unlocked.
+On maps that have them (Dragontopia), the mod lists every watchtower and checks which ones each online player has unlocked. Unlocked watchtowers are yellow, locked ones are grey.
 
-## Creature tracker
+## Creatures
 
-The **Creature tracker** tab lists the creatures that can spawn on the map, including any that mods add. Choosing one marks the areas where it can spawn; a dashed outline means a cave. These are spawn areas, not live creatures. The mod reads them from the game's own spawn managers, so a map or mod that spawns creatures in another way will not show them.
+The **Creatures** tab lists the creatures that can spawn on the map, including any that mods add. Choosing one marks the areas where it can spawn; a dashed outline means a cave. These are spawn areas, not live creatures. The mod reads them from the game's own spawn managers, so a map or mod that spawns creatures in another way will not show them.
 
 ## Outposts
 
@@ -50,9 +50,9 @@ Many deep sea loot crates spawn inside or below the ground, where nobody can rea
 
 You can add spots or maps to the file and restart the website. Set `complete` to `true` once a list is right for your map. The spots come from the ARK Official Community Wiki and player guides.
 
-## Item finder
+## Items
 
-The **Item finder** tab lets players search for an item, such as a weapon, armour, saddle or structure, and shows where it can be found: supply crates and missions that are on the map now, and faded pins where such a crate can appear. Sources without a known place are listed by name.
+The **Items** tab lets players search for an item, such as a weapon, armour, saddle or structure, and shows where it can be found: supply crates and missions that are on the map now, and faded pins where such a crate can appear. Sources without a known place are listed by name.
 
 The mod reads the loot of each kind of crate and mission while the server runs, so custom loot in `Game.ini` and loot changed by other mods is followed. Items from mods show their own name and get their icon from the game. A kind of crate is listed once it has appeared since the website first ran, so the list fills up over time.
 
@@ -88,12 +88,14 @@ Select a location on the website and press **Track in game**. The game server as
 
 ## Map pictures and icons
 
-`art/maps` holds the in-game map for The Island, The Center, Scorched Earth, Ragnarok, Aberration, Extinction, Valguero, Astraeos, Genesis, Lost Colony and Dragontopia. The website picks one from the map name the server reports. For any other map, add a square picture that covers GPS 0 to 100 and either:
+`art/maps` holds the in-game map for The Island, The Center, Scorched Earth, Ragnarok, Aberration, Extinction, Valguero, Astraeos, Genesis, Lost Colony and Dragontopia. The website picks one from the map name the server reports. Other maps, such as mod maps, get theirs from the game automatically: while a player is online, that player's game sends the map's own minimap picture, slowly, over about four minutes, and the website keeps it in `maps/` next to `server-config.json`. If the player leaves, the next one sends the rest. When a map goes on outside GPS 0 to 100, the page shows all of it. Delete the files there to get a new one. This needs a map with a minimap in the game. To use a picture of your own, add a square one that covers GPS 0 to 100 and either:
 
 - save it as `art/maps/<MapName>.webp`, where a map called `MyMap_WP` needs `MyMap.webp`, or
 - set `"mapImageFile": "my-map.png"` for that server in `server-config.json` (PNG, JPG or WebP).
 
 `"mapArt": "TheIsland"` forces one of the included pictures.
+
+Genesis is two maps on top of each other: the ocean lies high above the other biomes, at the same coordinates. The page has a **Main map / Ocean** switch there, opens on the part the player is in, and turns to the right part when you choose a location. `layers.js` holds the edges of both. With your own `mapImageFile` or `mapArt`, Genesis stays one map.
 
 `art/icons` holds the item icons. Resources and item finder items without one, such as modded ones, get theirs from the game automatically. While a player is online, that player's game draws the missing icons in the background, one after the other, and the website keeps them in `icons/` next to `server-config.json`. Nobody has to open anything on the website. Icons of items someone is looking at come first. A new server can need hundreds, so this takes a while the first time; it continues whenever someone is online. Each icon is made once. Delete a file there and restart to have it made again. Until then the item shows the fiber icon.
 
@@ -105,9 +107,13 @@ The mod sends each note's index and location. Titles come from `note-titles.json
 
 ## Resources
 
-The mod goes through all harvestable foliage **once per server start**, 60 seconds after it starts, or when the website has no finished list for the map. With nobody connected it works at full speed, because the short lag bothers no one. With players online it takes small steps instead. Very dense foliage is sampled, so its counts are estimates. It counts nodes per 70 m square and sends those counts with the position of one node per square, never single nodes. The website keeps the list in `resources-<id>.json`. Later scans add what is new and never remove anything; to start over, stop the website, delete that file and start it again. Under **Resources**, players pick a resource to see a soft heat map of where it grows: yellow where there is some, red where there is most. Up to 24 pins mark the best spots, which can be tracked in game. The map never draws single nodes, so it stays fast on phones. For a resource that is nearly everywhere, only its richer parts stand out.
+The mod goes through all harvestable foliage when the website has no complete list for the map. Once every part of the map was scanned, that list is used for 30 days before a server start scans again. Set `"resourceScan": "always"` for a server in `server-config.json` to scan after every server start instead. An ARK server only loads parts of its map, so after the parts that are loaded already, the mod moves an invisible loading point over the whole map, waits for each area to load and scans it. That only happens while **nobody is connected**, because loading areas costs server time. It pauses when someone joins and goes on when the server is empty again. With players online it scans, in small steps, only the areas they load themselves, once a minute. Very dense foliage is sampled, so its counts are estimates. It counts nodes per 70 m square and sends those counts with the position of one node per square, never single nodes. The website keeps the list in `resources-<id>.json`. Later scans add what is new and never remove anything; to start over, stop the website, delete that file and start it again. Under **Resources**, players pick a resource to see a soft heat map of where it grows: yellow where there is some, red where there is most. Up to 24 pins mark the best spots, which can be tracked in game. The map never draws single nodes, so it stays fast on phones. For a resource that is nearly everywhere, only its richer parts stand out.
 
-In singleplayer the game only loads the part of the map around the player, so the list only covers the places that were loaded during a scan. A dedicated server normally has the whole map loaded.
+In singleplayer the game only loads the part of the map around the player, so the list only covers the places that were loaded during a scan. On a dedicated server the scan visits the whole map, as described above. A big map takes a long time: Dragontopia has about 3,000 points to visit. The **Scanner** tab shows where on the map the scan is now, how far it is and when it is paused. Keep the website running meanwhile, because what is found while it is off is only sent again after the next server start. A server restart begins the round again, but everything found before is kept.
+
+### Maps that come with a finished scan
+
+`scans` holds finished resource scans of official maps: The Island, Scorched Earth, The Center, Aberration, Extinction, Astraeos, Ragnarok, Valguero, Genesis (both its main map and its ocean), Lost Colony and Dragontopia. A server on such a map has all its resources as soon as it sends its first data, and does not scan at all, unless it has `"resourceScan": "always"`. To add another map, let a scan finish, then run `node make-scan.js resources-<id>.json` and raise `SHIPPED` in `resources.js`.
 
 ## Clusters
 
@@ -126,7 +132,7 @@ Players link once for the whole cluster.
 
 ## Settings per server
 
-`enabled` can switch off `missions`, `outposts` (Lost Colony outposts), `nests`, `veins`, `loot`, `drops` (orbital supply drops), `dams` (beaver dams), `artifacts`, `notes`, `glitches`, `watchtowers`, `terminals`, `spawns` (the creature tracker), `items` (the item finder), `resources` or `playerLocation`. `catalogFile` adds fixed markers; see `catalog.example.json`. `mapImageFile` sets the map picture.
+`enabled` can switch off `missions`, `outposts` (Lost Colony outposts), `nests`, `veins`, `loot`, `drops` (orbital supply drops), `dams` (beaver dams), `artifacts`, `notes`, `glitches`, `watchtowers`, `terminals`, `spawns` (the creature tracker), `items` (the item finder), `resources` or `playerLocation`. `catalogFile` adds fixed markers; see `catalog.example.json`. `mapImageFile` sets the map picture. `resourceScan` set to `"always"` scans the resources after every server start.
 
 ## Known limits
 

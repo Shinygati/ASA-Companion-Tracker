@@ -6,3 +6,4 @@ debug-*.json
 spawns-*.json
 /icons/
 loot-*.json
+/maps/

@@ -6,7 +6,7 @@ One website can list every server in a cluster.
 
 ## What players see
 
-Missions and Lost Colony outposts (with a difficulty filter), nests (and whether they hold an egg), element veins, watchtowers, city and obelisk terminals, supply crates, orbital supply drops, beaver dams, artifacts, explorer notes, glitches and resources, plus their own position. A separate **Creature tracker** tab shows the region where each creature can spawn. An **Item finder** tab shows which crates and missions can give an item.
+Missions and Lost Colony outposts (with a difficulty filter), nests (and whether they hold an egg), element veins, watchtowers, city and obelisk terminals, supply crates, orbital supply drops, beaver dams, artifacts, explorer notes, glitches and resources, plus their own position. A separate **Creatures** tab shows the region where each creature can spawn. An **Items** tab shows which crates and missions can give an item, and a **Scanner** tab shows where the game server is scanning the map for resources.
 
 ## More Info
 

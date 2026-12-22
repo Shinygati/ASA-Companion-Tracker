@@ -57,4 +57,4 @@ class Icons{
     fs.writeFileSync(file+".tmp",png(OUT,done));fs.renameSync(file+".tmp",file);this.art.add(name,file);this.tries.delete(cls);console.log(`Saved an icon for ${name}.`);return "saved";
   }
 }
-module.exports={Icons,finish,png};
+module.exports={Icons,finish,png,crc};

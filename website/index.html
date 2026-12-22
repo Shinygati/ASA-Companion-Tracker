@@ -31,7 +31,7 @@
 
 <aside id="panel" class="panel" aria-label="Filters and locations">
   <button id="handle" class="handle" type="button" aria-expanded="false" aria-controls="panel"><span></span><b id="handleText">Show locations</b></button>
-  <div id="tabs" class="tabs" role="group" aria-label="View" hidden><button type="button" data-tab="map">Map locations</button><button type="button" data-tab="creatures">Creature tracker</button><button type="button" data-tab="items">Item finder</button></div>
+  <div id="tabs" class="tabs" role="group" aria-label="View" hidden><button type="button" data-tab="map">Map locations</button><button type="button" data-tab="creatures">Creatures</button><button type="button" data-tab="items">Items</button><button type="button" data-tab="scanner">Scanner</button></div>
   <label class="search"><svg><use href="#i-search"/></svg><span id="searchLabel" class="sr">Search locations</span><input id="search" type="search" placeholder="Search locations" autocomplete="off"></label>
   <div id="layers" class="layers" role="group" aria-label="Category"></div>
   <div class="fields">
@@ -52,6 +52,7 @@
     <div id="grid" class="grid"></div>
     <div id="areas"></div>
     <svg id="route" class="route" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line id="routeLine" vector-effect="non-scaling-stroke"/></svg>
+    <div id="scanner" class="scanner" hidden><i></i><span id="scannerText"></span></div>
     <div id="pins"></div>
     <div id="overlay"></div>
   </div>
@@ -59,6 +60,8 @@
   <div id="rulerY" class="ruler y" aria-hidden="true"></div>
   <p id="empty" class="empty" hidden></p>
 </main>
+
+<div id="views" class="views" role="group" aria-label="Part of the map" hidden></div>
 
 <div class="tools">
   <button id="zoomIn" type="button" aria-label="Zoom in"><svg><use href="#i-plus"/></svg></button>

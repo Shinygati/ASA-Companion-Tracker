@@ -81,7 +81,7 @@ class Loot{
     rows.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));return {total:rows.length,items:rows.slice(0,max)};
   }
   // Every place that can give the item. markers = what is on the map now; crate(cls) names and draws a kind of crate.
-  places(id,name,markers,bounds,crate,reachable=()=>true){
+  places(id,name,markers,bounds,crate,reachable=()=>true,area=null){
     const v=this.index(id).get(String(name).toLowerCase());if(!v)return null;
     const here=[],placed=new Set(),of=(m,set)=>(m.from||[]).filter(c=>set.has(c));
     for(const m of markers){const from=/^(missions|outposts)$/.test(m.category)?of(m,v.missions):of(m,v.crates);if(from.length){here.push({...m,state:"here"});from.forEach(c=>placed.add(c))}}
@@ -93,7 +93,7 @@ class Loot{
     const maybe=[];
     for(const [key,o] of spots){
       if(here.some(m=>!/^(missions|outposts)$/.test(m.category)&&Math.hypot(m.x-o.x,m.y-o.y)<NEAR))continue;
-      const lat=100*(o.y-bounds.minY)/(bounds.maxY-bounds.minY),lon=100*(o.x-bounds.minX)/(bounds.maxX-bounds.minX);if(!(lat>=0&&lat<=100&&lon>=0&&lon<=100))continue;
+      const lat=100*(o.y-bounds.minY)/(bounds.maxY-bounds.minY),lon=100*(o.x-bounds.minX)/(bounds.maxX-bounds.minX);const a=area||bounds;if(!(o.x>=a.minX&&o.x<=a.maxX&&o.y>=a.minY&&o.y<=a.maxY))continue;
       const kinds=[...o.from].map(crate),names=[...new Set(kinds.map(k=>k.name))];
       maybe.push({id:`lootspot-${key.replace(",","_")}`,category:"lootspots",name:names.length>2?`${names.length} kinds of crate`:names.join(" or "),detail:"",look:kinds[0].look,state:"spot",lat:Math.round(lat*100)/100,lon:Math.round(lon*100)/100,x:o.x,y:o.y,z:o.z});
     }

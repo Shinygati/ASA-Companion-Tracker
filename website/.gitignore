@@ -8,3 +8,4 @@ spawns-*.json
 *.tmp
 /icons/
 loot-*.json
+/maps/

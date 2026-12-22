@@ -4,7 +4,7 @@
 //   K|<server secret>   V|1|<map name>   P|<EOS id>|<link code>|<location>   A|<class path>|<location>
 //   C|<X=1 Y=2;X=...>   the game's GPS result for 64 fixed points (see calibrate)
 //   N|<class>|<note index>|<location>|<note name>|<covered>|<title>   an explorer note or glitch; covered = something solid above it
-//   S, T, R, D   the resource scan (see resources.js)   Y, Z, B   the spawn area scan (see spawns.js)
+//   S, T, R, D, Q   the resource scan (see resources.js)   Y, Z, B   the spawn area scan (see spawns.js)
 //   U|<EOS id>|<index,index,>   every note that player has unlocked
 //   O|<number>|<class>|<location>   a watchtower   J|<EOS id>|<number,number,>   the watchtowers that player has unlocked
 // A location is Unreal's vector text: X=1.0 Y=2.0 Z=3.0
@@ -13,7 +13,8 @@ const MAP_BOUNDS={dragontopia_wp:{minX:-1900000,maxX:1900000,minY:-1900000,maxY:
 const DT_MISSIONS=[["DragonT_Outpost_GoldIsland_","Gold island"],["DT_Outpost_DragonRescue_","Dragon Rescue"],["DT_Outpost_FreeDragons_","Free Dragons"],["DT_Outpost_FortressAssault_","Fortress Assault"],["ModularMission_DT_TitanDragonBoss_","Drathorak"]];
 const number=(text,axis)=>{const m=new RegExp(`(?:^|\\s)${axis}=(-?\\d+(?:\\.\\d+)?)`).exec(text);return m?Number(m[1]):NaN};
 function location(text){const p={x:number(text,"X"),y:number(text,"Y"),z:number(text,"Z")};return [p.x,p.y,p.z].every(Number.isFinite)&&!(p.x===0&&p.y===0&&p.z===0)?p:null}
-function gps(p,b){const lon=100*(p.x-b.minX)/(b.maxX-b.minX),lat=100*(p.y-b.minY)/(b.maxY-b.minY);return lat>=0&&lat<=100&&lon>=0&&lon<=100?{lat:Math.round(lat*100)/100,lon:Math.round(lon*100)/100}:null}
+// area = what the page shows, when the map goes on outside its GPS square.
+function gps(p,b,area){const a=area||b,lon=100*(p.x-b.minX)/(b.maxX-b.minX),lat=100*(p.y-b.minY)/(b.maxY-b.minY);return p.x>=a.minX&&p.x<=a.maxX&&p.y>=a.minY&&p.y<=a.maxY?{lat:Math.round(lat*100)/100,lon:Math.round(lon*100)/100}:null}
 // The bridge asks the game for the GPS of 64 points along the diagonal, close together near the middle of the world
 // and further apart outside it. The game answers in tenths (500 is 50.0), cut off at 0 and 9999, with X = latitude (world Y)
 // and Y = longitude (world X). It keeps counting past 1000 beyond the edge. A line through the answers gives the map's true edges.
@@ -132,6 +133,7 @@ function parse(text,srv){
     else if(f[0]==="T"&&f.length===3&&SAFE.test(f[1])&&SAFE.test(f[2]))(out.items[f[1]]||=[]).push(f[2]);
     else if(f[0]==="R"&&f.length===3&&SAFE.test(f[1])){for(const part of f[2].split(";")){const m=/^(-?\d{1,6},-?\d{1,6}):(\d{1,9})(?::(-?\d{1,9}\/-?\d{1,9}\/-?\d{1,9}))?$/.exec(part);if(m)out.cells.push([f[1],m[1],Number(m[2]),m[3]])}}
     else if(f[0]==="D")out.scanDone=true;
+    else if(f[0]==="Q"&&/^\d{1,6}$/.test(f[1])&&/^[1-9]\d{0,5}$/.test(f[2]))out.sweep=[Math.min(Number(f[1]),Number(f[2])),Number(f[2])]; // map points visited, all points
     else if(/^(L|M|R2|F|X|H)$/.test(f[0])&&f.length>1)out.loot.push(f); // see loot.js
     else if(f[0]==="Y"&&/^[12]$/.test(f[1]))out.spawns.push([f[1]==="1"?"start":"done"]);
     else if(f[0]==="Z"&&f.length===3&&SAFE.test(f[1]))out.spawns.push(["list",f[1],f[2].split(",").filter(c=>SAFE.test(c)).slice(0,500)]);
@@ -149,14 +151,14 @@ function parse(text,srv){
     out.bounds=frame([...players.map(p=>location(p[3])),...notes.map(n=>location(n[3])),...actors.map(n=>location(n[2])),...towers.map(n=>location(n[3])),...cells].filter(Boolean),srv);out.framed=!!out.bounds;
   }
   for(const [,rawId,code,where] of players.slice(0,1000)){
-    const id=rawId.toLowerCase(),p=location(where),c=p&&out.bounds&&gps(p,out.bounds);
+    const id=rawId.toLowerCase(),p=location(where),c=p&&out.bounds&&gps(p,out.bounds,srv.area);
     if(/^\d{6}$/.test(code))out.codes[id]=code;
     if(c)out.players[id]={...c,x:p.x,y:p.y,z:p.z};
   }
   const deepUsed=new Set(),seen=new Set(),eggs=actors.filter(a=>EGG.test(a[1])).map(a=>location(a[2])).filter(Boolean);
   const spots=/^dragontopia/i.test(out.map)?[]:nestSpots.slice(0,3000).map(([,tag,where])=>({tag,p:location(where)})).filter(s=>s.p).map(s=>({...s,key:`nests-spot-${Math.round(s.p.x/100)}-${Math.round(s.p.y/100)}`})); // Dragontopia's nests are missions
   if(out.bounds)for(const [,path,where] of actors.slice(0,10000)){
-    const found=classify(path),p=location(where),c=found&&p&&gps(p,out.bounds);if(!c)continue;
+    const found=classify(path),p=location(where),c=found&&p&&gps(p,out.bounds,srv.area);if(!c)continue;
     const {spot,wild,...kind}=found;if(wild){const spotAt=spots.find(s=>near(s.p,p));if(spotAt)spotAt.used=true;kind.state=eggs.some(e=>near(e,p))?"egg":"nest";kind.key=spotAt?.key}
     const key=kind.key;delete kind.key;
     const id=key||`${kind.category}-${spot||path.split(".").pop()}-${Math.round(p.x/100)}-${Math.round(p.y/100)}`;
@@ -167,11 +169,11 @@ function parse(text,srv){
     const b=out.bounds;if(!deepUsed.has(i))out.markers.push({id:`loot-deepspot-${i}`,category:"loot",name:"Deep sea loot crate",detail:"",look:"red-crate",state:"spot",lat,lon,x:b.minX+lon/100*(b.maxX-b.minX),y:b.minY+lat/100*(b.maxY-b.minY)});
   });
   if(out.bounds)for(const {tag,p,key,used} of spots){ // spots without a nest right now
-    const c=gps(p,out.bounds);if(used||!c||seen.has(key))continue;
+    const c=gps(p,out.bounds,srv.area);if(used||!c||seen.has(key))continue;
     seen.add(key);out.markers.push({id:key,category:"nests",name:nestName(tag),detail:"",state:"empty",...c,x:p.x,y:p.y,z:p.z});
   }
   if(out.bounds)for(const [,cls,index,where,noteKey,covered,...title] of notes.slice(0,5000)){
-    const p=location(where),c=p&&gps(p,out.bounds);if(!c)continue;
+    const p=location(where),c=p&&gps(p,out.bounds,srv.area);if(!c)continue;
     const noteIndex=Number(index),known=TITLES.named[noteKey]||(noteKey&&noteKey!=="None"?null:TITLES.entries[noteIndex]);
     const category=/glitch/i.test(cls)||known?.[2]==="glitch"?"glitches":"notes",scope=known?.[2]==="hologram"?"boss":covered==="true"?"cave":undefined;
     const text=known?known[0]:title.join(" ").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,120);
@@ -182,7 +184,7 @@ function parse(text,srv){
   }
   const towerIds=new Map();
   if(out.bounds)for(const [,n,cls,where] of towers.slice(0,2000)){
-    const p=location(where),c=p&&gps(p,out.bounds);if(!c)continue;
+    const p=location(where),c=p&&gps(p,out.bounds,srv.area);if(!c)continue;
     const region=/^BP_Watchtower_(.+?)(_C)?$/i.exec(cls)?.[1]||"",id=`watchtowers-${Math.round(p.x/100)}-${Math.round(p.y/100)}`;
     towerIds.set(n,id);if(seen.has(id))continue;seen.add(id);
     out.markers.push({id,category:"watchtowers",name:region?`${TOWERS[region]||words(region)} watchtower`:"Watchtower",detail:"",...c,x:p.x,y:p.y,z:p.z});

@@ -1,6 +1,6 @@
 "use strict";
 const http=require("node:http"),fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),zlib=require("node:zlib");
-const modFeed=require("./mod-feed.js"),qr=require("./qr.js"),art=require("./art.js"),{Resources,itemName}=require("./resources.js"),{Icons}=require("./icons.js"),{Loot}=require("./loot.js"),{Spawns}=require("./spawns.js");
+const modFeed=require("./mod-feed.js"),qr=require("./qr.js"),art=require("./art.js"),{Resources,itemName,shippedMaps}=require("./resources.js"),{Icons,crc}=require("./icons.js"),{Maps}=require("./maps.js"),layers=require("./layers.js"),{Loot}=require("./loot.js"),{Spawns}=require("./spawns.js");
 const {load,mapKey,writePrivate}=require("./config.js");
 const root=__dirname,cfg=load(root),dataDir=cfg.dataDir;
 const ownFile=name=>path.isAbsolute(name)?name:[dataDir,root].map(d=>path.join(d,name)).find(f=>fs.existsSync(f))||path.join(dataDir,name);
@@ -14,7 +14,7 @@ store.towers||={};
 const sessions=new Map(Object.entries(store.sessions)),positions=new Map(),linkCodes=new Map(),claimFailures=new Map(),warnedMaps=new Set(),warnedPlayers=new Set(),warnedSecrets=new Set();
 const categories=["spawns","missions","outposts","nests","veins","watchtowers","terminals","loot","drops","dams","artifacts","notes","glitches","resources"];
 const catalogCategories=new Set(["artifacts","notes","glitches","resources"]);
-const catalogs=new Map(),resources=new Resources(dataDir),spawns=new Spawns(dataDir),icons=new Icons(dataDir,art,itemName),loot=new Loot(dataDir);
+const catalogs=new Map(),resources=new Resources(dataDir),spawns=new Spawns(dataDir),icons=new Icons(dataDir,art,itemName),maps=new Maps(dataDir,crc),loot=new Loot(dataDir);
 // The bounds of the map, for crate spots. They come with every message from the game.
 const bounds=new Map();
 const OFFLINE=90000; // the page stops saying "Live" after the same time
@@ -22,15 +22,25 @@ function markersNow(srv){const raw=store.snapshots[srv.id],list=Array.isArray(ra
 function itemPlaces(srv,id,name){
   if(srv.enabled?.items===false)return null;
   const raw=store.snapshots[srv.id],on=new Set(Object.entries(raw?.enabled||{}).filter(([,v])=>v).map(([k])=>k));
-  return loot.places(srv.id,name,markersNow(srv).filter(m=>on.has(m.category)),bounds.get(srv.id)||srv.mapBounds||resources.get(srv.id).bounds,modFeed.crateKind,modFeed.reachable);
+  return loot.places(srv.id,name,markersNow(srv).filter(m=>on.has(m.category)),bounds.get(srv.id)||srv.mapBounds||resources.get(srv.id).bounds,modFeed.crateKind,modFeed.reachable,areaOf(srv));
 }
 // Where pictures may be missing, most wanted first: items on someone's screen, resources, then everything in the item finder.
 const itemLists=servers=>[...servers.map(s=>looked.get(s.id)).filter(Boolean),...servers.filter(s=>s.enabled?.resources!==false).map(s=>resources.source(s.id)?.items),...servers.filter(s=>s.enabled?.items!==false).map(s=>loot.classes(s.id))];
 // Items without a picture that someone looked at in the item finder.
 const looked=new Map();
+let placesSaved=0;
 function wantIcon(srv,cls,name){if(art.known(name))return;const m=looked.get(srv.id)||new Map();looked.set(srv.id,m);m.set(cls+"_C",name);if(m.size>200)m.delete(m.keys().next().value)}
 // A player's game draws the icon, so wait until someone is online.
 const askIcon=servers=>{const cls=icons.next(itemLists(servers.filter(s=>Object.keys(linkCodes.get(s.id)?.codes||{}).length)));return cls?`I|${cls}~`:""};
+// The same goes for the picture of a map that has none.
+const askMap=servers=>servers.filter(s=>!s.mapImageFile&&!mapName(s)&&Object.keys(linkCodes.get(s.id)?.codes||{}).length).map(s=>maps.ask(store.snapshots[s.id]?.map||"")).join("");
+// Servers with a complete list do not have to look for resources: "N|<map>~". "resourceScan": "always" in the settings turns this off.
+const skipScan=servers=>{
+  const names=new Set(servers.filter(s=>s.resourceScan!=="always").map(s=>s.enabled?.resources===false?store.snapshots[s.id]?.map:resources.complete(s.id)&&resources.get(s.id).map));
+  // A server in a cluster can ask before its first data came in. Its map may be one that comes with a finished list.
+  if(servers.length>1&&servers.some(s=>!linkCodes.has(s.id))&&!servers.some(s=>s.resourceScan==="always"))for(const m of shippedMaps)names.add(m).add(m+"_WP");
+  return [...names].filter(Boolean).map(m=>`N|${m}~`).join("");
+};
 for(const srv of cfg.servers){
   if(!srv.catalogFile)continue;
   try{
@@ -58,7 +68,17 @@ const group=srv=>cfg.clusters.get(srv.cluster)?.servers.map(m=>m.server)||[srv];
 const linked=(id,srv)=>group(srv).some(s=>store.players[id]?.servers?.[s.id]);
 function cookie(req){const m=(req.headers.cookie||"").match(/(?:^|;\s*)dd_session=([a-f0-9]{64})(?:;|$)/);return m?.[1]||""}
 function eos(req){return sessions.get(cookie(req))||null}
-const mapName=srv=>art.map(srv.mapArt)||art.map(store.snapshots[srv.id]?.map);
+// The map a server runs. Until the game has said so, the settings tell: "the-island" is The Island.
+const mapOf=srv=>store.snapshots[srv.id]?.map||resources.get(srv.id).map||"";
+const named=srv=>[srv.map,srv.id,srv.name].map(art.map).find(Boolean)||null;
+const mapName=srv=>art.map(srv.mapArt)||(mapOf(srv)?art.map(mapOf(srv)):named(srv));
+// Genesis is two maps on top of each other. A picture of your own covers the whole GPS, so then the map stays in one piece.
+const whole=srv=>!!(srv.mapImageFile||srv.mapArt);
+// Mod maps can go on outside their GPS square. Then the page shows all of it.
+const areaOf=srv=>!whole(srv)&&!mapName(srv)&&maps.get(mapOf(srv)||srv.map||srv.id)?.area||undefined;
+const gpsOf=srv=>srv.mapBounds||bounds.get(srv.id)||resources.get(srv.id).bounds;
+const wide=srv=>{const a=areaOf(srv),b=gpsOf(srv);if(!a||!b)return null;const w=b.maxX-b.minX,h=b.maxY-b.minY,v={id:"full",name:"Whole map",image:maps.get(mapOf(srv)||srv.map||srv.id).version,left:100*(a.minX-b.minX)/w,top:100*(a.minY-b.minY)/h,width:100*(a.maxX-a.minX)/w,height:100*(a.maxY-a.minY)/h};return v.width>101||v.height>101?[v]:null};
+const viewsOf=srv=>whole(srv)?null:wide(srv)||layers.views(mapOf(srv),srv.mapBounds||bounds.get(srv.id)||resources.get(srv.id).bounds,art.map);
 const withIcon=m=>({...m,icon:m.icon||art.icon(m)});
 // Official maps that never have a category. Everywhere else its button stays on the page, empty until the game sends something.
 const NEVER={dams:m=>m==="ScorchedEarth"||m==="Aberration",watchtowers:m=>m!=="Dragontopia",nests:m=>["TheIsland","TheCenter","Extinction"].includes(m),terminals:m=>m==="Dragontopia"||m==="Genesis"};
@@ -72,14 +92,14 @@ function snapshotFor(srv,id){const raw=store.snapshots[srv.id]||{version:2,gener
   const privateMarkers=id&&Array.isArray(raw.playerMarkers?.[id])?raw.playerMarkers[id].filter(m=>enabled[m.category]):[];
   const markers=new Map();for(const m of [...publicMarkers,...(catalog?.markers||[]).filter(m=>enabled[m.category]),...privateMarkers])markers.set(`${m.category}:${m.id}`,m);
   const progress=store.players[id]?.progress?.[srv.id]?.notes||{},unlocked=new Set(store.unlocks[srv.id]?.[id]),towers=new Set(store.towers[srv.id]?.[id]);
-  return {version:2,generatedAt:raw.generatedAt,refreshSeconds:raw.refreshSeconds,enabled,markers:[...markers.values()].map(({from,...m})=>m.category==="notes"?{...m,obtained:progress[m.id]===true||unlocked.has(m.noteIndex)}:m.category==="watchtowers"?{...m,obtained:towers.has(m.id)}:m).map(withIcon),resourceTypes:enabled.resources?resources.types(srv.id).map(t=>({...t,icon:art.icon({category:"resources",resourceType:t.name})})):[],resourcesScanning:resources.busy(srv.id),spawnTypes:enabled.spawns?spawns.types(srv.id):[],spawnsScanning:spawns.scanning(srv.id),itemsReady:srv.enabled?.items!==false&&loot.ready(srv.id),sessions:[]};
+  return {version:2,generatedAt:raw.generatedAt,refreshSeconds:raw.refreshSeconds,enabled,markers:[...markers.values()].map(({from,...m})=>m.category==="notes"?{...m,obtained:progress[m.id]===true||unlocked.has(m.noteIndex)}:m.category==="watchtowers"?{...m,obtained:towers.has(m.id)}:m).map(withIcon),resourceTypes:enabled.resources?resources.types(srv.id).map(t=>({...t,icon:art.icon({category:"resources",resourceType:t.name})})):[],resourcesScanning:resources.busy(srv.id),resourcesPercent:resources.percent(srv.id),spawnTypes:enabled.spawns?spawns.types(srv.id):[],spawnsScanning:spawns.scanning(srv.id),itemsReady:srv.enabled?.items!==false&&loot.ready(srv.id),sessions:[]};
 }
 // In-game tracking. The game asks every few seconds (K|secret~Q|1~) and gets every requested waypoint for that server:
 //   G|<generation>~W|<player id>|<x>|<y>|<z>|<title>~...
 // The generation changes when players join or relog, so the mod knows to hand the waypoints out again.
 const rosters=new Map(),gamePolls=new Map(),scanRequests=new Map(),arrivals=new Map(),ARRIVED=2500;
 const tracksFor=srv=>store.tracks[srv.id]||={};
-function rosterChanged(srv,codes){const key=JSON.stringify(Object.entries(codes).sort()),old=rosters.get(srv.id);if(old?.key!==key){rosters.set(srv.id,{key,generation:(old?.generation||Date.now()%1e6)+1});if(Object.keys(codes).some(id=>!old?.key.includes(id)))icons.wake()}}
+function rosterChanged(srv,codes){const key=JSON.stringify(Object.entries(codes).sort()),old=rosters.get(srv.id);if(old?.key!==key){rosters.set(srv.id,{key,generation:(old?.generation||Date.now()%1e6)+1});if(Object.keys(codes).some(id=>!old?.key.includes(id))){icons.wake();maps.wake()}}}
 const plain=s=>String(s).normalize("NFKD").replace(/[^\x20-\x7E]/g,"").replace(/[|~]/g," ").replace(/\s+/g," ").trim().slice(0,60)||"Tracked location";
 function waypoints(srv,here){
   const now=Date.now();let out="",changed=false;
@@ -94,10 +114,11 @@ function trackReply(srv){
   // Wait for the first data, so the map is known: a different map than last time clears the saved lists, and then resources are needed too.
   if(!scanRequests.has(srv.id)&&linkCodes.has(srv.id))scanRequests.set(srv.id,newRequest(needsResources(srv)));
   if(scanRequests.has(srv.id))out+=`X|${scanRequests.get(srv.id)}~`;
-  return out+askIcon([srv]);
+  return out+skipScan([srv])+askIcon([srv])+askMap([srv]);
 }
 // Servers in a cluster ask with the same id, so every one gets the same answer and uses only the waypoints of its own players.
 // A player counts as being on the server that reported them last.
+const scanSteps=new Map(); // last progress step shown in the window
 const SETTLE=180000,SCAN_AGAIN=900000,clusterScans=new Map();
 function clusterReply(cluster){
   const now=Date.now(),live=cluster.servers.map(m=>m.server).filter(s=>now-(linkCodes.get(s.id)?.updatedAt||0)<60000);
@@ -110,7 +131,7 @@ function clusterReply(cluster){
   const late=live.filter(s=>!scan.asked.has(s.id)&&now-scan.first.get(s.id)>SETTLE&&(needsResources(s)&&!resources.scanning(s.id)||s.enabled?.spawns!==false&&!spawns.get(s.id).live&&!spawns.scanning(s.id)));
   if(live.length&&(!scan.request||late.length&&now-scan.at>SCAN_AGAIN)){for(const s of late)scan.asked.add(s.id);scan.request=newRequest(live.some(needsResources));scan.at=now}
   if(scan.request)out+=`X|${scan.request}~`;
-  return out+askIcon(live);
+  return out+skipScan(cluster.servers.map(m=>m.server))+askIcon(live)+askMap(live);
 }
 function checkArrivals(srv,players){
   const tracks=tracksFor(srv);let changed=false;
@@ -119,18 +140,20 @@ function checkArrivals(srv,players){
 }
 function trackState(srv,id){
   const t=tracksFor(srv)[id],a=arrivals.get(`${srv.id}:${id}`),supported=Date.now()-(gamePolls.get(srv.id)||0)<30000;
-  return {supported,tracking:t?{markerId:t.markerId,title:t.title,category:t.category,lat:t.lat,lon:t.lon,sent:!!t.sentAt}:null,arrived:a&&Date.now()-a.at<60000?a:null};
+  return {supported,tracking:t?{markerId:t.markerId,title:t.title,category:t.category,lat:t.lat,lon:t.lon,z:t.z,sent:!!t.sentAt}:null,arrived:a&&Date.now()-a.at<60000?a:null};
 }
+for(const srv of cfg.servers)if(srv.enabled?.resources!==false)try{resources.preload(srv.id,named(srv))}catch(e){console.warn(`${srv.id}: the included resource list could not be loaded (${e.message}).`)}
 function serve(req,res){const url=new URL(req.url,"http://localhost");const files={"/":"index.html","/index.html":"index.html","/app.js":"app.js","/style.css":"style.css","/chevron.svg":"chevron.svg"};const pic=/^\/art\/icons\/([a-z0-9-]+)\.webp$/.exec(url.pathname)?.[1];if(pic&&art.icons.has(pic)){const drawn=art.own.get(pic);res.writeHead(200,{"Content-Type":drawn?"image/png":"image/webp","Cache-Control":"public, max-age=604800","X-Content-Type-Options":"nosniff"});fs.createReadStream(drawn||path.join(root,"art","icons",pic+".webp")).pipe(res);return}const name=files[url.pathname];if(!name){json(res,404,{error:"Not found"});return}const type=name.endsWith(".js")?"text/javascript":name.endsWith(".css")?"text/css":name.endsWith(".svg")?"image/svg+xml":"text/html";res.writeHead(200,{"Content-Type":type+"; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'"});fs.createReadStream(path.join(root,name)).pipe(res)}
 const server=http.createServer(async(req,res)=>{try{
   if(req.method==="HEAD")req.method="GET";
   if(cfg.basePath){if(req.url.split("?")[0]===cfg.basePath){res.writeHead(302,{Location:cfg.basePath+"/"});res.end();return}if(req.url.startsWith(cfg.basePath+"/"))req.url=req.url.slice(cfg.basePath.length)}
   const url=new URL(req.url,"http://localhost"),route=url.pathname;
   if(req.method==="GET"&&route==="/api/health"){json(res,200,{ok:true});return}
-  if(req.method==="GET"&&route==="/api/servers"){const id=eos(req);json(res,200,{servers:cfg.servers.map(s=>({id:s.id,name:s.name,mapImage:s.mapImageFile?"own":mapName(s),linked:!!(id&&linked(id,s))}))});return}
+  if(req.method==="GET"&&route==="/api/servers"){const id=eos(req);json(res,200,{servers:cfg.servers.map(s=>({id:s.id,name:s.name,mapImage:s.mapImageFile?"own":mapName(s)||maps.get(mapOf(s)||s.map||s.id)?.version||null,...(viewsOf(s)?{views:viewsOf(s)}:{}),linked:!!(id&&linked(id,s))}))});return}
   if(req.method==="GET"&&route==="/api/map-image"){
-    const srv=target(url.searchParams.get("server"));const drawn=srv&&!srv.mapImageFile&&mapName(srv);if(!srv||!srv.mapImageFile&&!drawn){json(res,404,{error:"Map image unavailable"});return}
-    const file=drawn?path.join(root,"art","maps",drawn+".webp"):ownFile(srv.mapImageFile);
+    const srv=target(url.searchParams.get("server"));const drawn=srv&&!srv.mapImageFile&&mapName(srv),game=srv&&!srv.mapImageFile&&!drawn&&maps.get(mapOf(srv)||srv.map||srv.id);if(!srv||!srv.mapImageFile&&!drawn&&!game){json(res,404,{error:"Map image unavailable"});return}
+    const part=drawn&&url.searchParams.get("view")&&viewsOf(srv)?.find(v=>v.id===url.searchParams.get("view"));if(part&&!part.image){json(res,404,{error:"Map image unavailable"});return}
+    const file=drawn?path.join(root,"art","maps",(part?part.image:drawn)+".webp"):game?game.file:ownFile(srv.mapImageFile);
     const mime={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp"}[path.extname(file).toLowerCase()];
     if(!mime){json(res,400,{error:"Unsupported map image"});return}
     try{const stat=fs.statSync(file);if(!stat.isFile()||stat.size>25_000_000)throw Error("Map image unavailable")}catch{json(res,404,{error:"Map image unavailable"});return}
@@ -146,7 +169,7 @@ const server=http.createServer(async(req,res)=>{try{
     const srv=target(url.searchParams.get("server")),id=eos(req),type=String(url.searchParams.get("type")||"").slice(0,80);
     if(!srv){json(res,404,{error:"Unknown server"});return}
     if(!id||!linked(id,srv)){json(res,403,{error:"Link EOS ID to this server first"});return}
-    json(res,200,{type,areas:(srv.enabled?.spawns===false?[]:spawns.areas(srv.id,type,srv.mapBounds)).map(withIcon)},req);return
+    json(res,200,{type,areas:(srv.enabled?.spawns===false?[]:spawns.areas(srv.id,type,srv.mapBounds,areaOf(srv))).map(withIcon)},req);return
   }
   if(req.method==="GET"&&(route==="/api/items"||route==="/api/item")){
     const srv=target(url.searchParams.get("server")),id=eos(req);
@@ -164,7 +187,8 @@ const server=http.createServer(async(req,res)=>{try{
     const srv=target(url.searchParams.get("server")),id=eos(req),type=String(url.searchParams.get("type")||"").slice(0,80);
     if(!srv){json(res,404,{error:"Unknown server"});return}
     if(!id||!linked(id,srv)){json(res,403,{error:"Link EOS ID to this server first"});return}
-    const v=srv.enabled?.resources===false?{heat:"",spots:[]}:resources.view(srv.id,type,srv.mapBounds);json(res,200,{type,heat:v.heat,spots:v.spots.map(withIcon)},req);return
+    const v=srv.enabled?.resources===false?{all:{heat:"",spots:[]}}:resources.views(srv.id,type,srv.mapBounds,whole(srv),areaOf(srv));
+    const shown=p=>({heat:p.heat,spots:p.spots.map(withIcon)});json(res,200,v.all?{type,...shown(v.all)}:{type,views:Object.fromEntries(Object.entries(v).map(([k,p])=>[k,shown(p)]))},req);return
   }
   if(req.method==="GET"&&route==="/api/me"){const id=eos(req);json(res,200,{linked:!!id,eosId:id});return}
   if(req.method==="POST"&&route==="/api/notes/progress"){
@@ -181,7 +205,7 @@ const server=http.createServer(async(req,res)=>{try{
     if(!srv){json(res,404,{error:"Unknown server"});return}
     if(!id||!linked(id,srv)){json(res,403,{error:"Link EOS ID to this server first"});return}
     const feed=positions.get(srv.id),fresh=feed&&Date.now()-feed.updatedAt<feed.refreshSeconds*3000;
-    json(res,200,{enabled:!!(fresh&&feed.enabled),position:fresh&&feed.enabled?feed.players[id]||null:null,refreshSeconds:feed?.refreshSeconds||15,...trackState(srv,id)});return
+    json(res,200,{enabled:!!(fresh&&feed.enabled),position:fresh&&feed.enabled?feed.players[id]||null:null,refreshSeconds:feed?.refreshSeconds||15,scanner:srv.enabled?.resources===false?null:resources.scanner(srv.id),...trackState(srv,id)});return
   }
   if(req.method==="POST"&&route==="/api/track"){
     const id=eos(req),input=await body(req),srv=target(input.server);
@@ -191,7 +215,7 @@ const server=http.createServer(async(req,res)=>{try{
     if(input.markerId===null){delete tracks[id];save();json(res,200,trackState(srv,id));return}
     if(typeof input.markerId!=="string"||input.markerId.length>200){json(res,400,{error:"Unknown location"});return}
     const type=String(input.resourceType||"").slice(0,80),b=resources.get(srv.id).bounds;
-    const creature=String(input.creature||"").slice(0,80),item=String(input.item||"").slice(0,120),m=item?itemPlaces(srv,id,item)?.places.find(m=>m.id===input.markerId):creature?(srv.enabled?.spawns===false?undefined:spawns.areas(srv.id,creature,srv.mapBounds).find(m=>m.id===input.markerId)):type?(srv.enabled?.resources===false?undefined:resources.view(srv.id,type,srv.mapBounds).spots.find(m=>m.id===input.markerId)):snapshotFor(srv,id).markers.find(m=>m.id===input.markerId);
+    const creature=String(input.creature||"").slice(0,80),item=String(input.item||"").slice(0,120),m=item?itemPlaces(srv,id,item)?.places.find(m=>m.id===input.markerId):creature?(srv.enabled?.spawns===false?undefined:spawns.areas(srv.id,creature,srv.mapBounds,areaOf(srv)).find(m=>m.id===input.markerId)):type?(srv.enabled?.resources===false?undefined:Object.values(resources.views(srv.id,type,srv.mapBounds,whole(srv),areaOf(srv))).flatMap(v=>v.spots).find(m=>m.id===input.markerId)):snapshotFor(srv,id).markers.find(m=>m.id===input.markerId);
     if(!m){json(res,404,{error:"That location is no longer on the map"});return}
     const here=positions.get(srv.id)?.players[id],x=Number.isFinite(m.x)?m.x:b&&b.minX+m.lon/100*(b.maxX-b.minX),y=Number.isFinite(m.y)?m.y:b&&b.minY+m.lat/100*(b.maxY-b.minY);
     if(!Number.isFinite(x)||!Number.isFinite(y)){json(res,409,{error:"This map has no scale yet, so the location cannot be tracked"});return}
@@ -202,33 +226,39 @@ const server=http.createServer(async(req,res)=>{try{
     const name=url.searchParams.get("server"),cluster=cfg.clusters.get(name),from=cluster||target(name),text=await rawBody(req);
     if(!secretMatches(/^K\|([^|~]*)~/.exec(text)?.[1]||"",from)){if(from&&!warnedSecrets.has(from.id)){warnedSecrets.add(from.id);console.warn(`${from.id}: the game sent data with the wrong ServerSecret.`)}json(res,401,{error:"Server authentication failed"});return}
     if(/^K\|[^|~]*~Q\|1~?$/.test(text)){res.writeHead(200,{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"});res.end(cluster?clusterReply(cluster):trackReply(from));return}
+    // Pictures come from a player's game, so a message with one is never read as anything else.
+    if(/^K\|[^|~]*~I\|#map\|/.test(text)){
+      const all=cluster?cluster.servers.map(m=>m.server):[from],by=map=>all.find(s=>store.snapshots[s.id]?.map===map),got=maps.receive(text,map=>!!by(map),map=>bounds.get(by(map).id)||by(map).mapBounds||resources.get(by(map).id).bounds);
+      json(res,200,{accepted:!!got});return}
     const drawn=/^K\|[^|~]*~I\|([A-Za-z0-9_]{3,122})\|([0-3])\|([0-9A-Fa-f ]+)~?$/.exec(text);
     if(drawn){
       const got=icons.receive(itemLists(cluster?cluster.servers.map(m=>m.server):[from]),drawn[1],drawn[2],drawn[3]);
       // A finished picture is answered like a normal question, so the game can start on the next one without waiting 10 seconds.
       if(got==="saved"){res.writeHead(200,{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"});res.end(cluster?clusterReply(cluster):trackReply(from));return}
       json(res,200,{accepted:got});return}
+    if(/^K\|[^|~]*~I\|/.test(text)){json(res,200,{accepted:false});return}
     const map=/~V\|\d+\|([^|~]{1,80})/.exec(text)?.[1]||"",srv=cluster?cluster.servers.find(m=>m.keys.includes(mapKey(map)))?.server:from;
     if(!srv){if(!warnedMaps.has(`${from.id}:${map}`)&&warnedMaps.size<200){warnedMaps.add(`${from.id}:${map}`);console.warn(`${from.id}: no server in this cluster has the map "${map}". Add one to server-config.json with "cluster": "${from.id}" and "map": "${map}".`)}json(res,404,{error:"No server is set up for this map"});return}
     if(srv.devkit)srv.knownCells=Object.values(resources.source(srv.id)?.cells||{}).flatMap(c=>Object.keys(c));
-    const feed=modFeed.parse(text,srv);
+    srv.area=areaOf(srv);const feed=modFeed.parse(text,srv);
     // Pieces of a resource scan come on their own (RS|1), without players or places, so they must not replace the normal data.
-    if(/^K\|[^|~]*~V\|\d+\|[^|~]*~RS\|1~/.test(text)){if(srv.enabled?.resources!==false)resources.ingest(srv.id,feed);json(res,200,{accepted:true});return}
+    if(/^K\|[^|~]*~V\|\d+\|[^|~]*~RS\|1~/.test(text)){if(srv.enabled?.resources!==false){resources.ingest(srv.id,feed);const p=resources.percent(srv.id),step=p===null?null:Math.floor(p/5);if(step!==null&&scanSteps.get(srv.id)!==step){scanSteps.set(srv.id,step);console.log(`${srv.id}: resource scan, ${p}% of the map visited (${resources.types(srv.id).length} resources so far).`)}}json(res,200,{accepted:true});return}
     if(!feed.bounds&&!warnedMaps.has(srv.id)){warnedMaps.add(srv.id);console.warn(`${srv.id}: map "${feed.map}" has no mapBounds, so its locations are hidden. Add mapBounds to this server in server-config.json.`)}
     if(!linkCodes.has(srv.id))console.log(`${srv.id}: receiving data from the game (map "${feed.map}", ${feed.markers.length} locations, ${Object.keys(feed.codes).length} players).`);
     if(feed.rejected.length&&!warnedPlayers.has(srv.id)){warnedPlayers.add(srv.id);console.warn(`${srv.id}: ignored a player without an EOS ID (${feed.rejected[0]}). For DevKit testing add "devkit": true to this server in server-config.json.`)}
     if(srv.devkit)fs.writeFileSync(path.join(dataDir,`debug-${srv.id}.json`),JSON.stringify({map:feed.map,...feed.raw},null,1));
     const on=c=>srv.enabled?.[c]!==false;
     const had=seen(store.snapshots[srv.id],feed.map,feed.markers),enabled=Object.fromEntries(categories.map(c=>[c,listed(srv,c,feed.map,feed.markers,had)]));
+    const remembered=store.snapshots[srv.id]?.map; // saved right away, so the page knows the map after a restart too
     store.snapshots[srv.id]={version:2,source:"mod",map:feed.map,generatedAt:new Date().toISOString(),refreshSeconds:30,enabled,...(had.length?{seen:had}:{}),markers:feed.markers.filter(m=>enabled[m.category]),playerMarkers:{}};
     positions.set(srv.id,{updatedAt:Date.now(),enabled:on("playerLocation"),refreshSeconds:20,players:feed.players});
     linkCodes.set(srv.id,{updatedAt:Date.now(),codes:feed.codes});
     rosterChanged(srv,feed.codes);checkArrivals(srv,feed.players);
-    let changed=false;const known=store.unlocks[srv.id]||={};
+    let changed=remembered!==feed.map;const known=store.unlocks[srv.id]||={};
     for(const [id,list] of Object.entries(feed.unlocks))if(String(known[id]||"")!==String(list)){known[id]=list;changed=true}
     const towers=store.towers[srv.id]||={};
     for(const [id,list] of Object.entries(feed.towerUnlocks))if(String(towers[id]||"")!==String(list)){towers[id]=list;changed=true}
-    if(changed)save();
+    if(changed||Date.now()-placesSaved>60000){placesSaved=Date.now();save()} // the places too, so they show right after a restart
     if(on("resources"))resources.ingest(srv.id,feed);
     if(on("spawns"))spawns.ingest(srv.id,feed);
     if(on("items")){loot.ingest(srv.id,feed.map,feed.loot,/~S\|/.test(text));if(feed.bounds)bounds.set(srv.id,feed.bounds)}
